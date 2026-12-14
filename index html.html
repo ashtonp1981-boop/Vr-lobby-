@@ -1,0 +1,1581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Containment VR Lobby</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,sans-serif}
+  canvas{display:block;touch-action:none}
+  #hint{position:fixed;top:12px;left:16px;right:16px;text-align:center;color:#dfe6ee;
+        font-size:14px;text-shadow:0 1px 3px #000;pointer-events:none}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hint">Computer: drag to look, WASD to walk, Space to jump. VR: push off with your hands to move, right stick turns, slap the button.</div>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// ---------- Setup ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; // the scene is mostly still, so shadows are drawn once
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070a);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.3;
+
+// The rig is what moves when you walk
+const rig = new THREE.Group();
+rig.position.set(0, 0, 6);
+scene.add(rig);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 60);
+camera.position.set(0, 1.6, 0);
+camera.rotation.order = 'YXZ';
+const body = new THREE.Group();
+rig.add(body);
+body.add(camera);
+
+const HALF = 9, H = 7;
+
+// ---------- Helpers ----------
+const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra });
+const glow = color => new THREE.MeshBasicMaterial({ color, toneMapped: false });
+
+function mesh(geo, mat, x, y, z, parent = scene) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+const box = (w, h, d, mat, x, y, z, parent) => {
+  const small = Math.max(w, h, d) < 2.5 && Math.min(w, h, d) > 0.08; // round the edges of props
+  const geo = small ? new RoundedBoxGeometry(w, h, d, 2, 0.025) : new THREE.BoxGeometry(w, h, d);
+  return mesh(geo, mat, x, y, z, parent);
+};
+const cyl = (r, h, mat, x, y, z, parent) => mesh(new THREE.CylinderGeometry(r, r, h, 24), mat, x, y, z, parent);
+
+function canvasTexture(size, draw, repX = 1, repY = 1) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repX, repY);
+  t.anisotropy = 8;
+  return t;
+}
+
+function speckle(g, s, base, count) {
+  g.fillStyle = base;
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < count; i++) {
+    const v = Math.random() < 0.5 ? 0 : 255;
+    g.fillStyle = `rgba(${v},${v},${v},${Math.random() * 0.09})`;
+    const r = 1 + Math.random() * 4;
+    g.fillRect(Math.random() * s, Math.random() * s, r, r);
+  }
+}
+
+// ---------- Materials ----------
+const wallMat = std(0xffffff, { map: canvasTexture(512, (g, s) => speckle(g, s, '#b9bcbc', 5000), 3, 2) });
+const floorMat = std(0xffffff, { map: canvasTexture(512, (g, s) => {
+  speckle(g, s, '#70747a', 7000);
+  g.strokeStyle = '#3d4046';
+  g.lineWidth = 3;
+  for (let i = 0; i <= 512; i += 128) {
+    g.strokeRect(i, 0, 0.1, 512);
+    g.strokeRect(0, i, 512, 0.1);
+  }
+}, 9, 9) });
+const ceilMat = std(0x9a9da0);
+const steel = std(0x4a4d52, { metalness: 0.5, roughness: 0.55 });
+const dark = std(0x1c1e22, { metalness: 0.4, roughness: 0.6 });
+const rust = std(0x6b4434, { metalness: 0.45, roughness: 0.65 });
+const wood = std(0x6a4a2c);
+const hazardTex = canvasTexture(128, g => {
+  g.fillStyle = '#e3b414';
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#111';
+  g.lineWidth = 32;
+  for (const o of [-128, -64, 0, 64, 128]) {
+    g.beginPath();
+    g.moveTo(o, 128);
+    g.lineTo(o + 128, 0);
+    g.stroke();
+  }
+}, 8, 1);
+const hazard = std(0xffffff, { map: hazardTex });
+
+wallMat.bumpMap = wallMat.map;
+wallMat.bumpScale = 0.8;
+floorMat.bumpMap = floorMat.map;
+floorMat.bumpScale = 1.5;
+floorMat.roughness = 0.55;
+
+// ---------- Main hall ----------
+const T = 0.3; // wall thickness
+const DW = 2.4; // lounge doorway width
+box(HALF * 2, 0.2, HALF * 2, floorMat, 0, -0.1, 0);
+box(HALF * 2, 0.2, HALF * 2, ceilMat, 0, H + 0.1, 0);
+const LZ = 0.5; // centre of the lounge doorway
+for (const [from, to] of [[-HALF, LZ - DW / 2], [LZ + DW / 2, HALF]]) {
+  box(T, H, to - from, wallMat, -HALF - T / 2, H / 2, (from + to) / 2);
+}
+box(T, H - 2.8, DW, wallMat, -HALF - T / 2, (H + 2.8) / 2, LZ);
+box(T, H, HALF * 2, wallMat, HALF + T / 2, H / 2, 0);
+const GATE_W = 3, GATE_H = 2.8;
+for (const d of [-1, 1]) box(HALF - GATE_W / 2, H, T, wallMat, d * (HALF + GATE_W / 2) / 2, H / 2, HALF + T / 2);
+box(GATE_W, H - GATE_H, T, wallMat, 0, (H + GATE_H) / 2, HALF + T / 2);
+
+// Back wall with two doorways
+const DOOR_X = 4.5, DOOR_W = 2.4, DOOR_H = 2.8, backZ = -HALF - T / 2;
+const edge = DOOR_X + DOOR_W / 2, inner = DOOR_X - DOOR_W / 2;
+for (const s of [-1, 1]) {
+  box(HALF - edge, H, T, wallMat, s * (HALF + edge) / 2, H / 2, backZ);
+  box(DOOR_W, H - DOOR_H, T, wallMat, s * DOOR_X, (H + DOOR_H) / 2, backZ);
+  box(DOOR_W + 0.5, 0.3, 0.06, hazard, s * DOOR_X, DOOR_H + 0.15, -HALF + 0.03);
+  for (const p of [-1, 1]) box(0.14, DOOR_H, 0.4, steel, s * DOOR_X + p * DOOR_W / 2, DOOR_H / 2, backZ);
+}
+box(inner * 2, H, T, wallMat, 0, H / 2, backZ);
+
+// ---------- Side chambers ----------
+const ROOM_W = 5, ROOM_D = 5, roomZ = -HALF - T - ROOM_D / 2;
+for (const s of [-1, 1]) {
+  const x = s * DOOR_X;
+  box(ROOM_W, 0.2, ROOM_D + T, floorMat, x, -0.1, roomZ + T / 2);
+  box(ROOM_W, 0.2, ROOM_D, ceilMat, x, 3.6, roomZ);
+  box(T, 3.6, ROOM_D, wallMat, x - ROOM_W / 2 - T / 2, 1.8, roomZ);
+  box(T, 3.6, ROOM_D, wallMat, x + ROOM_W / 2 + T / 2, 1.8, roomZ);
+  box(ROOM_W, 3.6, T, wallMat, x, 1.8, roomZ - ROOM_D / 2 - T / 2);
+  box(1.4, 0.06, 0.25, glow(s < 0 ? 0xff5a4a : 0xdff3ff), x, 3.47, roomZ);
+  const l = new THREE.PointLight(s < 0 ? 0xff4030 : 0xcfe8ff, 9, 9, 2);
+  l.position.set(x, 3, roomZ);
+  scene.add(l);
+  // Specimen tank
+  const tankZ = roomZ - 1.4;
+  cyl(0.7, 0.3, dark, x, 0.15, tankZ);
+  cyl(0.7, 0.3, dark, x, 2.65, tankZ);
+  cyl(0.6, 2.2, std(0x66ffcc, { transparent: true, opacity: 0.25, emissive: 0x1f8f6a, depthWrite: false }), x, 1.4, tankZ);
+}
+
+// ---------- Beams, pillars, pipes ----------
+for (const x of [-4.5, 0.4, 5]) box(0.3, 0.35, HALF * 2, dark, x, H - 0.17, 0);
+
+const obstacles = []; // [x, z, radius]
+function pillar(x, z) {
+  cyl(0.55, H, steel, x, H / 2, z);
+  for (const y of [0.1, 1.9, H - 0.1]) cyl(0.7, 0.2, dark, x, y, z);
+  obstacles.push([x, z, 0.75]);
+}
+for (const x of [-5.5, 5.5]) for (const z of [-3.5, 3.5]) pillar(x, z);
+
+function pipe(r, len, x, y, z, axis) {
+  const p = cyl(r, len, rust, x, y, z);
+  if (axis === 'x') p.rotation.z = Math.PI / 2;
+  else p.rotation.x = Math.PI / 2;
+  for (let d = -len / 2 + 0.5; d < len / 2; d += 2.5) {
+    const ring = cyl(r + 0.05, 0.14, dark, x + (axis === 'x' ? d : 0), y, z + (axis === 'z' ? d : 0));
+    ring.rotation.copy(p.rotation);
+  }
+}
+pipe(0.22, HALF * 2, -HALF + 0.35, 3.35, 0, 'z');
+pipe(0.22, HALF * 2, 0, 3.45, -HALF + 0.3, 'x');
+pipe(0.1, HALF * 2, HALF - 0.2, 6, 0, 'z');
+
+// ---------- Lights ----------
+scene.add(new THREE.HemisphereLight(0xdde8f5, 0x4a4038, 0.9));
+for (const x of [-6.5, -2, 2.8, 7]) {
+  for (const z of [-5.5, 0, 5.5]) {
+    box(0.3, 0.08, 1.3, dark, x, H - 0.04, z);
+    box(0.2, 0.04, 1.15, glow(0xf0f7ff), x, H - 0.09, z);
+  }
+}
+for (const [x, z] of [[-4.5, -4], [4.5, -4], [-4.5, 4], [4.5, 4]]) {
+  const l = new THREE.PointLight(0xdcecff, 28, 15, 2);
+  l.position.set(x, H - 0.6, z);
+  scene.add(l);
+}
+
+// Two ceiling spotlights cast the shadows
+for (const [x, z] of [[-3, 2], [3, -4]]) {
+  const l = new THREE.SpotLight(0xfff1dd, 85, 20, 1.25, 0.7, 2);
+  l.position.set(x, H - 0.2, z);
+  l.target.position.set(x, 0, z);
+  l.castShadow = true;
+  l.shadow.mapSize.set(2048, 2048);
+  l.shadow.bias = -0.0005;
+  l.shadow.normalBias = 0.02;
+  scene.add(l, l.target);
+}
+
+// Red warning panel
+const warnMat = glow(0xff3322);
+box(0.08, 0.7, 0.7, warnMat, -HALF + 0.05, 2.4, -3);
+const warnLight = new THREE.PointLight(0xff2a1a, 8, 8, 2);
+warnLight.position.set(-HALF + 0.8, 2.4, -3);
+scene.add(warnLight);
+
+// ---------- Props ----------
+// Soft glow around lamps (works in VR, unlike screen-space bloom)
+const haloTex = canvasTexture(128, g => {
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+});
+function halo(color, size, x, y, z, opacity = 0.35) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: haloTex, color, opacity, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  }));
+  sp.position.set(x, y, z);
+  sp.scale.set(size, size, 1);
+  scene.add(sp);
+}
+for (const x of [-6.5, -2, 2.8, 7]) for (const z of [-5.5, 0, 5.5]) halo(0xbfdcff, 1.5, x, H - 0.2, z, 0.25);
+
+// Central reactor
+const RZ = -2.2;
+cyl(1.5, 0.35, dark, 0, 0.175, RZ);
+cyl(1.25, 0.25, steel, 0, 0.47, RZ);
+cyl(1.2, 0.5, dark, 0, H - 0.25, RZ);
+cyl(0.2, H - 1.1, glow(0xbffcff), 0, H / 2, RZ);
+cyl(0.55, H - 1.1, std(0x55ddff, { transparent: true, opacity: 0.22, emissive: 0x1577aa, depthWrite: false, roughness: 0.1 }), 0, H / 2, RZ);
+for (let i = 0; i < 6; i++) {
+  const a = i / 6 * Math.PI * 2;
+  cyl(0.05, H - 1, steel, Math.cos(a) * 0.75, H / 2, RZ + Math.sin(a) * 0.75);
+}
+const rings = [1.3, 2.4, 3.5].map(y => {
+  const r = mesh(new THREE.TorusGeometry(0.95, 0.07, 12, 48), steel, 0, y, RZ);
+  r.rotation.x = Math.PI / 2;
+  mesh(new THREE.TorusGeometry(0.95, 0.02, 8, 48), glow(0x66eeff), 0, 0, 0.07, r);
+  return r;
+});
+for (const y of [1.2, 2.5, 3.8]) halo(0x55ddff, 3, 0, y, RZ, 0.22);
+const coreLight = new THREE.PointLight(0x55ddff, 14, 10, 2);
+coreLight.position.set(0, 2.4, RZ + 1.1);
+scene.add(coreLight);
+
+// Consoles facing outwards around the reactor
+for (const a of [-0.95, 0.95, -2.2, 2.2]) {
+  const g = new THREE.Group();
+  g.position.set(Math.sin(a) * 2.4, 0, RZ + Math.cos(a) * 2.4);
+  g.rotation.y = a;
+  scene.add(g);
+  box(1.1, 0.95, 0.6, steel, 0, 0.475, 0, g);
+  const desk = box(1.15, 0.1, 0.72, dark, 0, 1.02, 0.02, g);
+  desk.rotation.x = 0.25;
+  box(0.55, 0.38, 0.08, dark, 0, 1.33, -0.16, g);
+  box(0.47, 0.3, 0.02, glow(0x39d96a), 0, 1.33, -0.11, g);
+  for (let i = 0; i < 8; i++) {
+    box(0.06, 0.03, 0.06, glow([0xff5544, 0xffcc33, 0x44ddff][i % 3]), -0.36 + i * 0.1, 1.07, 0.1, g);
+  }
+  obstacles.push([g.position.x, g.position.z, 0.7, 1.15]);
+}
+
+// Floor cables
+for (const [x, z] of [[-8.6, -6], [8.6, 1], [-8.6, 2]]) {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(Math.sign(x) * 1.3, 0.05, RZ),
+    new THREE.Vector3(x * 0.35, 0.04, RZ + (z - RZ) * 0.15),
+    new THREE.Vector3(x * 0.65, 0.04, z),
+    new THREE.Vector3(x, 0.04, z)
+  ]);
+  mesh(new THREE.TubeGeometry(curve, 60, 0.04, 8), dark, 0, 0, 0);
+}
+
+// Storage tank
+cyl(0.9, 2.3, dark, 7, 1.15, -5.5);
+for (const y of [0.15, 1.2, 2.25]) cyl(0.96, 0.12, steel, 7, y, -5.5);
+cyl(0.18, 0.35, steel, 7, 2.45, -5.5);
+obstacles.push([7, -5.5, 1.1, 2.4]);
+
+// Lockers
+for (let i = 0; i < 4; i++) {
+  const x = -1.2 + i * 0.65;
+  box(0.6, 2, 0.45, steel, x, 1, -HALF + 0.25);
+  box(0.04, 0.25, 0.04, dark, x + 0.18, 1.1, -HALF + 0.5);
+  obstacles.push([x, -HALF + 0.25, 0.4, 2]);
+}
+
+// Crates
+for (const [x, y, z, s] of [[7.8, 0.5, -1, 1], [7.8, 1.45, -1.05, 0.9], [7.9, 0.45, 0.2, 0.9], [6.7, 0.35, -0.6, 0.7]]) {
+  box(s, s, s, wood, x, y, z);
+  for (const p of [-1, 1]) box(s + 0.03, s * 0.08, s + 0.03, dark, x, y + p * s * 0.36, z);
+  if (y < 0.6) obstacles.push([x, z, s * 0.7, x === 7.8 && z === -1 ? 1.9 : y + s / 2]);
+}
+
+// Barrels
+for (const [x, z, color] of [[-7.8, 6.5, 0x9a7a12], [-7, 7.4, 0x1d3f8a], [-8, 7.9, 0x9a7a12], [7.6, 6.8, 0x6b3326], [-7.8, -7.8, 0x6b3326]]) {
+  cyl(0.45, 1.15, std(color, { metalness: 0.3, roughness: 0.6 }), x, 0.575, z);
+  for (const y of [0.2, 0.95]) cyl(0.47, 0.06, dark, x, y, z);
+  obstacles.push([x, z, 0.55, 1.15]);
+}
+
+// ---------- Christmas decorations ----------
+const green = std(0x17602f, { flatShading: true });
+const red = std(0xc81e28, { roughness: 0.3, metalness: 0.3 });
+const gold = std(0xf2bd3a, { metalness: 0.85, roughness: 0.25 });
+const white = std(0xf4f6fa);
+const leafGeo = new THREE.IcosahedronGeometry(0.1, 0);
+const bulbGeo = new THREE.SphereGeometry(0.035, 8, 6);
+const bulbMats = [0xff4040, 0xffd23b, 0x3bff77, 0x3bb4ff].map(glow);
+const leafSpots = [];
+let bulbCount = 0;
+function bulb(x, y, z) { mesh(bulbGeo, bulbMats[bulbCount++ % 4], x, y, z); }
+function garland(a, b) {
+  const n = Math.round(a.distanceTo(b) / 0.09);
+  for (let i = 0; i <= n; i++) {
+    const p = a.clone().lerp(b, i / n);
+    p.y -= Math.sin(i / n * Math.PI) * 0.35;
+    leafSpots.push(p);
+    if (i % 4 === 0) bulb(p.x * 0.985, p.y - 0.1, p.z * 0.985);
+  }
+}
+const E = HALF - 0.15;
+const corner = [[-E, -E], [E, -E], [E, E], [-E, E]].map(([x, z]) => new THREE.Vector3(x, H - 0.5, z));
+for (let i = 0; i < 4; i++) {
+  for (let k = 0; k < 5; k++) {
+    garland(corner[i].clone().lerp(corner[(i + 1) % 4], k / 5), corner[i].clone().lerp(corner[(i + 1) % 4], (k + 1) / 5));
+  }
+}
+// One instanced mesh keeps the garlands cheap to draw
+const leaves = new THREE.InstancedMesh(leafGeo, green, leafSpots.length);
+const dummy = new THREE.Object3D();
+leafSpots.forEach((p, i) => {
+  dummy.position.copy(p);
+  dummy.rotation.set(i, i * 2, i * 3);
+  dummy.updateMatrix();
+  leaves.setMatrixAt(i, dummy.matrix);
+});
+scene.add(leaves);
+
+function wreath(x, y, z, ry) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = ry;
+  scene.add(g);
+  mesh(new THREE.TorusGeometry(0.34, 0.11, 10, 28), green, 0, 0, 0.1, g);
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * Math.PI * 2;
+    mesh(new THREE.SphereGeometry(0.045, 12, 10), i % 2 ? red : gold, Math.cos(a) * 0.34, Math.sin(a) * 0.34, 0.21, g);
+  }
+  for (const s of [-1, 1]) box(0.24, 0.12, 0.06, red, s * 0.13, -0.34, 0.22, g).rotation.z = s * 0.35;
+}
+for (const s of [-1, 1]) wreath(s * DOOR_X, 3.95, -HALF + 0.02, 0);
+for (const z of [3.5, 5.5]) { wreath(-HALF + 0.02, 2.2, z, Math.PI / 2); wreath(HALF - 0.02, 2.2, z + 1.5, -Math.PI / 2); }
+
+function tree(x, z, k) {
+  cyl(0.14 * k, 0.5 * k, wood, x, 0.25 * k, z);
+  [[0.95, 0.9, 0.8], [0.75, 0.85, 1.3], [0.55, 0.75, 1.78], [0.36, 0.65, 2.2]].forEach(([r, h, y], t) => {
+    mesh(new THREE.ConeGeometry(r * k, h * k, 20), green, x, y * k, z);
+    for (let i = 0; i < 11; i++) {
+      const a = i / 11 * Math.PI * 2 + t;
+      const bx = x + Math.cos(a) * r * k * 0.78, bz = z + Math.sin(a) * r * k * 0.78, by = (y - h * 0.26) * k;
+      if (i % 2) bulb(bx * 1, by, bz);
+      else mesh(new THREE.SphereGeometry(0.065 * k, 14, 10), i % 4 ? red : gold, bx, by, bz);
+    }
+  });
+  mesh(new THREE.OctahedronGeometry(0.2 * k), glow(0xffd24a), x, 2.65 * k, z).scale.z = 0.45;
+  halo(0xffc850, 1.2 * k, x, 2.65 * k, z);
+  obstacles.push([x, z, 0.9 * k, 2.7 * k]);
+}
+tree(-7.2, -6.8, 1.5);
+tree(7.3, 3.2, 1);
+
+function gift(x, z, size, color, ribbon) {
+  box(size, size * 0.75, size, std(color, { roughness: 0.4 }), x, size * 0.375, z);
+  box(size * 0.16, size * 0.77, size * 1.03, ribbon, x, size * 0.375, z);
+  box(size * 1.03, size * 0.77, size * 0.16, ribbon, x, size * 0.375, z);
+  for (const s of [-1, 1]) {
+    mesh(new THREE.TorusGeometry(size * 0.12, size * 0.035, 8, 16), ribbon, x + s * size * 0.1, size * 0.8, z).rotation.y = s * 0.6;
+  }
+}
+gift(-5.7, -7.4, 0.6, 0xb3202b, gold);
+gift(-6, -6, 0.45, 0x234a9a, white);
+gift(-7.3, -5.1, 0.55, 0x1f6f3f, gold);
+gift(-5.2, -6.6, 0.3, 0x7a2e8a, white);
+gift(6.3, 4, 0.45, 0xb3202b, white);
+for (const [x, z, s] of [[-6, -6, 0.4], [-5.7, -7.4, 0.5], [-7.3, -5.1, 0.45], [6.3, 4, 0.4]]) obstacles.push([x, z, s, 0.45]);
+
+// Candy-striped bollards beside the doors
+for (const s of [-1, 1]) for (const p of [-1, 1]) {
+  const x = s * DOOR_X + p * 1.55, z = -HALF + 0.45;
+  for (let i = 0; i < 8; i++) cyl(0.11, 0.14, i % 2 ? red : white, x, 0.07 + i * 0.14, z);
+  mesh(new THREE.SphereGeometry(0.13, 16, 12), gold, x, 1.22, z);
+  obstacles.push([x, z, 0.25, 1.3]);
+}
+
+// Snowman in a hard hat
+const sx = 3.6, sz = -6.6;
+for (const [r, y] of [[0.48, 0.45], [0.34, 1.13], [0.24, 1.62]]) mesh(new THREE.SphereGeometry(r, 32, 24), white, sx, y, sz);
+for (const x of [-0.08, 0.08]) mesh(new THREE.SphereGeometry(0.03, 8, 8), dark, sx + x, 1.68, sz + 0.225);
+mesh(new THREE.ConeGeometry(0.04, 0.24, 12), std(0xff7a18), sx, 1.61, sz + 0.34).rotation.x = Math.PI / 2;
+mesh(new THREE.TorusGeometry(0.22, 0.065, 12, 28), red, sx, 1.42, sz).rotation.x = Math.PI / 2;
+mesh(new THREE.SphereGeometry(0.22, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), gold, sx, 1.76, sz);
+cyl(0.28, 0.03, gold, sx, 1.76, sz);
+obstacles.push([sx, sz, 0.6, 1.8]);
+
+// Sign
+const signTex = canvasTexture(512, g => {
+  g.fillStyle = '#10151b'; g.fillRect(0, 0, 512, 512);
+  g.fillStyle = '#ffdf7a'; g.textAlign = 'center'; g.font = 'bold 66px monospace';
+  g.fillText('SECTOR 25', 256, 215);
+  g.fillStyle = '#7dffa0'; g.font = 'bold 40px monospace';
+  g.fillText('HAPPY HOLIDAYS', 256, 310);
+});
+box(1.7, 1.15, 0.08, dark, 0, 2.55, -HALF + 0.05);
+mesh(new THREE.PlaneGeometry(1.55, 1.05), new THREE.MeshBasicMaterial({ map: signTex }), 0, 2.55, -HALF + 0.1);
+
+// ---------- Cosy lounge (through the left doorway) ----------
+const LW = 7, LH = 3.8, LX = -HALF - T - LW / 2;
+const timber = std(0x8a5a36, { map: canvasTexture(256, (g, n) => {
+  speckle(g, n, '#c8bfb5', 1500);
+  g.fillStyle = 'rgba(0,0,0,.55)';
+  for (let y = 0; y < n; y += 32) g.fillRect(0, y, n, 3);
+}, 3, 1.5) });
+box(LW + T, 0.2, LW, std(0x5a3620, { roughness: 0.6 }), LX + T / 2, -0.1, LZ);
+box(LW, 0.2, LW, std(0x6b4428), LX, LH + 0.1, LZ);
+box(T, LH, LW, timber, LX - LW / 2 - T / 2, LH / 2, LZ);
+for (const d of [-1, 1]) box(LW, LH, T, timber, LX, LH / 2, LZ + d * (LW / 2 + T / 2));
+box(0.06, 0.3, DW + 0.5, hazard, -HALF + 0.03, 2.95, LZ);
+for (const d of [-1, 1]) box(0.4, 2.8, 0.14, wood, -HALF - T / 2, 1.4, LZ + d * DW / 2);
+
+// Fireplace on the far wall
+const FX = LX - LW / 2;
+const brickMat = std(0x8f3f2c);
+for (const d of [-1, 1]) box(0.6, 1.3, 0.45, brickMat, FX + 0.3, 0.65, LZ + d * 0.85);
+box(0.6, 0.35, 2.15, brickMat, FX + 0.3, 1.45, LZ);
+box(0.35, LH - 1.6, 1.4, brickMat, FX + 0.17, (LH + 1.6) / 2, LZ);
+box(0.75, 0.1, 2.4, wood, FX + 0.37, 1.67, LZ);
+box(0.04, 1.25, 1.25, dark, FX + 0.03, 0.63, LZ);
+const flames = [];
+for (let i = 0; i < 7; i++) {
+  const flame = mesh(new THREE.ConeGeometry(0.11, 0.5, 8), glow([0xff5a10, 0xffa020, 0xffd860][i % 3]),
+    FX + 0.3 + (i % 2) * 0.1, 0.35, LZ - 0.42 + i * 0.14);
+  flames.push(flame);
+}
+halo(0xff7a20, 1.8, FX + 0.55, 0.55, LZ, 0.4);
+const hearth = new THREE.PointLight(0xffa050, 18, 10, 2);
+hearth.position.set(FX + 1.6, 1.8, LZ);
+scene.add(hearth);
+for (const d of [-0.7, 0, 0.7]) { // stockings
+  box(0.08, 0.34, 0.18, d ? red : green, FX + 0.7, 1.4, LZ + d);
+  box(0.09, 0.08, 0.22, white, FX + 0.7, 1.58, LZ + d);
+}
+obstacles.push([FX + 0.3, LZ - 0.7, 0.6, 1.7], [FX + 0.3, LZ + 0.7, 0.6, 1.7]);
+
+// Rug, sofa and coffee table
+mesh(new THREE.CircleGeometry(1.7, 48), std(0x8c1f28, { roughness: 1 }), LX - 0.6, 0.01, LZ).rotation.x = -Math.PI / 2;
+const sofa = std(0x1f5c3a, { roughness: 1 });
+box(0.9, 0.45, 2.4, sofa, LX + 0.9, 0.23, LZ);
+box(0.3, 0.7, 2.4, sofa, LX + 1.3, 0.75, LZ);
+for (const d of [-1, 1]) box(0.9, 0.3, 0.25, sofa, LX + 0.9, 0.6, LZ + d * 1.2);
+for (const d of [-0.8, 0.8]) obstacles.push([LX + 1, LZ + d, 0.75, 0.55]);
+cyl(0.55, 0.08, wood, LX - 0.5, 0.5, LZ);
+cyl(0.09, 0.5, wood, LX - 0.5, 0.25, LZ);
+for (const [dx, dz] of [[0.2, 0.1], [-0.15, -0.2]]) cyl(0.07, 0.14, red, LX - 0.5 + dx, 0.61, LZ + dz);
+obstacles.push([LX - 0.5, LZ, 0.65, 0.55]);
+
+// Tree, presents and ceiling lights
+const tx = LX - 2.3, tz = LZ - 2.3;
+tree(tx, tz, 1.1);
+gift(tx + 1.2, tz - 0.3, 0.45, 0x234a9a, gold);
+gift(tx + 0.3, tz + 1.25, 0.35, 0xb3202b, white);
+gift(tx + 1.1, tz + 0.8, 0.3, 0x7a2e8a, gold);
+for (const d of [-1, 1]) {
+  for (let i = 0; i <= 24; i++) bulb(LX - 3.3 + i * 0.275, LH - 0.15 - Math.sin((i % 8) / 8 * Math.PI) * 0.2, LZ + d * 2.2);
+}
+wreath(LX, 2.3, LZ - LW / 2 + 0.02, 0);
+wreath(LX, 2.3, LZ + LW / 2 - 0.02, Math.PI);
+
+// ---------- Upper floor ----------
+const UP = 3.2; // height of the balcony floor
+const deck = std(0x5c6066, { metalness: 0.5, roughness: 0.5 });
+const platforms = []; // solid rectangles: { x0, x1, z0, z1, y0, y1 }
+function solidBox(x0, x1, y0, y1, z0, z1, mat = deck) {
+  if (mat) box(x1 - x0, y1 - y0, z1 - z0, mat, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  platforms.push({ x0, x1, y0, y1, z0, z1 });
+}
+solidBox(6.4, HALF, UP - 0.2, UP, -HALF, 6.4);      // right side
+solidBox(-HALF, HALF, UP - 0.2, UP, 6.4, HALF);     // front
+
+// Stairs: walk or pull yourself up
+for (let i = 0; i < 8; i++) {
+  const right = -2 - i * 0.5, left = i === 7 ? -6.8 : right - 0.5;
+  solidBox(left, right, 0, (i + 1) * 0.4, 5.1, 6.4);
+  box(0.06, 0.03, 1.3, hazard, right - 0.03, (i + 1) * 0.4 + 0.01, 5.75);
+}
+
+// Railings, with a gap at the top of the stairs
+function railing(x0, x1, z0, z1) {
+  solidBox(x0, x1, UP, UP + 0.9, z0, z1, null); // stops you walking off by accident
+  const alongX = x1 - x0 > z1 - z0, len = alongX ? x1 - x0 : z1 - z0;
+  const x = (x0 + x1) / 2, z = (z0 + z1) / 2;
+  box(alongX ? len : 0.08, 0.08, alongX ? 0.08 : len, deck, x, UP + 0.95, z);
+  const n = Math.ceil(len / 0.8);
+  for (let i = 0; i <= n; i++) {
+    const px = alongX ? x0 + len * i / n : x, pz = alongX ? z : z0 + len * i / n;
+    cyl(0.03, 0.95, steel, px, UP + 0.47, pz);
+    bulb(px, UP + 1.05, pz);
+  }
+}
+railing(-HALF, -6.8, 6.4, 6.5);
+railing(-5.5, 6.5, 6.4, 6.5);
+railing(6.4, 6.5, -HALF, 6.4);
+
+// Support posts and lights underneath
+for (const [x, z] of [[6.6, -8.5], [6.6, -2.5], [6.6, 1], [6.6, 6.6], [1.5, 6.6], [-3, 6.6], [-8.6, 6.6]]) {
+  cyl(0.12, UP - 0.2, steel, x, (UP - 0.2) / 2, z);
+  obstacles.push([x, z, 0.3, UP - 0.2]);
+}
+for (const [x, z] of [[7.7, -3], [7.7, 3], [3, 7.7], [-3, 7.7]]) {
+  box(0.8, 0.05, 0.25, glow(0xffe6bd), x, UP - 0.23, z);
+  halo(0xffd9a0, 1.2, x, UP - 0.3, z, 0.3);
+}
+for (const [x, z] of [[7.6, 0], [0, 7.6]]) {
+  const l = new THREE.PointLight(0xffd9a0, 8, 8, 2);
+  l.position.set(x, UP - 0.5, z);
+  scene.add(l);
+}
+
+// Upstairs decorations
+function upstairs(place) {
+  const first = scene.children.length, solid = obstacles.length;
+  place();
+  scene.children.slice(first).forEach(o => { o.position.y += UP; });
+  obstacles.length = solid; // floor-level collision does not apply up here
+}
+upstairs(() => {
+  tree(8, -8, 0.9);
+  tree(8, 8, 0.9);
+  tree(-8, 8, 0.9);
+  gift(8.3, -6.7, 0.45, 0xb3202b, gold);
+  gift(7.3, -8.4, 0.35, 0x234a9a, white);
+  gift(6.8, 8.3, 0.5, 0x1f6f3f, gold);
+  gift(-6.7, 8.4, 0.4, 0x7a2e8a, white);
+});
+for (const z of [-4, 1]) wreath(HALF - 0.02, UP + 1.7, z, -Math.PI / 2);
+for (const x of [-4, 4]) wreath(x, UP + 1.7, HALF - 0.02, Math.PI);
+
+// ---------- Opening wall and Level 2: the frozen crossing ----------
+const textSign = (text, color) => new THREE.MeshBasicMaterial({ toneMapped: false, map: canvasTexture(512, g => {
+  g.fillStyle = '#10151b'; g.fillRect(0, 0, 512, 512);
+  g.save(); g.translate(256, 256); g.scale(1, 3); // the sign is three times wider than tall
+  g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 56px monospace';
+  g.fillText(text, 0, 0);
+  g.restore();
+}) });
+
+// The sliding wall
+const gate = box(GATE_W, GATE_H, 0.2, steel, 0, GATE_H / 2, HALF + T / 2);
+box(GATE_W, 0.25, 0.03, hazard, 0, 1.15, -0.12, gate);
+const gateSign = mesh(new THREE.PlaneGeometry(1.8, 0.6), textSign('LEVEL 2', '#ffdf7a'), 0, 0.5, -0.13, gate);
+gateSign.rotation.y = Math.PI;
+const gatePlatform = { x0: -GATE_W / 2, x1: GATE_W / 2, y0: 0, y1: GATE_H, z0: HALF - 0.05, z1: HALF + T };
+platforms.push(gatePlatform);
+const gateBox = new THREE.Box3(
+  new THREE.Vector3(-GATE_W / 2, 0, HALF + 0.05), new THREE.Vector3(GATE_W / 2, GATE_H, HALF + 0.25));
+
+// Red button that opens it
+box(0.4, 0.4, 0.08, dark, 2.2, 1.2, HALF - 0.04);
+const gateButton = mesh(new THREE.SphereGeometry(0.13, 20, 14), glow(0xff3030), 2.2, 1.2, HALF - 0.12);
+let gateOpening = false;
+function openGate() {
+  if (gateOpening) return;
+  gateOpening = true;
+  sfx.gate();
+  gateButton.material.color.set(0x35ff70);
+}
+
+// The level itself
+const END = 31, START_Z = HALF + T;
+const ice = std(0xbfe4ff, { metalness: 0.2, roughness: 0.2, emissive: 0x123a55 });
+const snowMat = std(0xe8f0ff);
+for (const d of [-1, 1]) box(T, 5, END - START_Z, wallMat, d * (3 + T / 2), 2.5, (START_Z + END) / 2);
+box(6, 5, T, wallMat, 0, 2.5, END + T / 2);
+box(GATE_W, 0.2, T, snowMat, 0, -0.1, HALF + T / 2);
+box(6, 0.2, 12 - START_Z, snowMat, 0, -0.1, (START_Z + 12) / 2);
+box(6, 0.2, END - 27, snowMat, 0, -0.1, (27 + END) / 2);
+const water = mesh(new THREE.PlaneGeometry(6, 15),
+  std(0x0a3a66, { emissive: 0x0a4a80, metalness: 0.6, roughness: 0.15 }), 0, 0.005, 19.5);
+water.rotation.x = -Math.PI / 2;
+// [x, z, height]
+for (const [x, z, h] of [[0, 13.4, 0.4], [-1.1, 15.5, 0.8], [0.6, 17.5, 1.2], [1.4, 19.7, 1.2],
+                         [-0.3, 21.6, 1.6], [-1.3, 23.7, 1.2], [0.2, 25.7, 0.8]]) {
+  solidBox(x - 0.8, x + 0.8, 0, h, z - 0.65, z + 0.65, ice);
+  box(1.6, 0.05, 1.3, snowMat, x, h + 0.01, z);
+}
+for (const d of [-1, 1]) {
+  for (let z = 10; z < END; z += 0.5) bulb(d * 2.93, 2.8 - Math.sin((z % 3) / 3 * Math.PI) * 0.25, z);
+}
+for (const z of [14, 24]) {
+  const l = new THREE.PointLight(0x9fd4ff, 30, 14, 2);
+  l.position.set(0, 4, z);
+  scene.add(l);
+}
+tree(-2.1, 29.8, 0.9);
+tree(2.1, 29.8, 0.9);
+const star = mesh(new THREE.OctahedronGeometry(0.35), glow(0xffd24a), 0, 1.4, 29);
+halo(0xffc850, 2.2, 0, 1.4, 29, 0.5);
+const winSign = mesh(new THREE.PlaneGeometry(3, 1), textSign('LEVEL COMPLETE!', '#7dffa0'), 0, 3, END - 0.05);
+winSign.rotation.y = Math.PI;
+winSign.visible = false;
+
+// Falling snow
+const flakePos = new Float32Array(500 * 3);
+for (let i = 0; i < 500; i++) {
+  flakePos.set([(Math.random() - 0.5) * 6, Math.random() * 5, START_Z + Math.random() * (END - START_Z)], i * 3);
+}
+const flakeGeo = new THREE.BufferGeometry();
+flakeGeo.setAttribute('position', new THREE.BufferAttribute(flakePos, 3));
+const flakes = new THREE.Points(flakeGeo, new THREE.PointsMaterial({
+  map: haloTex, size: 0.07, transparent: true, depthWrite: false
+}));
+flakes.frustumCulled = false;
+scene.add(flakes);
+
+let jumpSpeed = 0, winTime = 0;
+function teleport(z) { // put your head over (0, z), standing on the floor
+  camera.getWorldPosition(head);
+  rig.position.x -= head.x;
+  rig.position.z += z - head.z;
+  rig.position.y = 0;
+  jumpSpeed = 0;
+  resetMovement();
+}
+
+function updateLevel(dt, t) {
+  if (gateOpening && gatePlatform.y1 > 0) {
+    const top = Math.max(0, gatePlatform.y1 - dt * 1.2);
+    gate.position.y = top - GATE_H / 2;
+    gatePlatform.y1 = gateBox.max.y = top;
+    if (top === 0) { // fully open: remove it from the physics
+      gatePlatform.y0 = gatePlatform.y1 = -10;
+      gateBox.min.y = gateBox.max.y = -10;
+    }
+  }
+
+  if (!renderer.xr.isPresenting) { // walking, falling and jumping on a computer
+    camera.getWorldPosition(head);
+    const floor = ground(head.x, head.z);
+    jumpSpeed = inBeam(head) ? lift(jumpSpeed, dt) : jumpSpeed - 9.8 * dt;
+    rig.position.y += jumpSpeed * dt;
+    if (rig.position.y <= floor) {
+      rig.position.y = floor;
+      jumpSpeed = keys.Space ? 4.5 : 0;
+    }
+  }
+
+  camera.getWorldPosition(head);
+  if (head.z > 12 && head.z < 27 && rig.position.y < 0.05) { sfx.splash(); teleport(10.5); } // try again
+
+  if (!winTime && head.z > 27 && Math.hypot(head.x, head.z - 29) < 1) {
+    winTime = t;
+    winSign.visible = true;
+    sfx.win();
+  }
+  if (winTime && t - winTime > 5) { // back to the lobby
+    winTime = 0;
+    winSign.visible = false;
+    teleport(6);
+  }
+  star.rotation.y = t * 1.5;
+
+  for (let i = 0; i < 500; i++) {
+    flakePos[i * 3 + 1] -= dt * (0.3 + (i % 5) * 0.08);
+    if (flakePos[i * 3 + 1] < 0) flakePos[i * 3 + 1] = 5;
+  }
+  flakeGeo.attributes.position.needsUpdate = true;
+}
+
+// ---------- Walking limits ----------
+const M = 0.3; // keep this far from walls
+const areas = [[-HALF + M, HALF - M, -HALF + M, HALF - M]]; // [minX, maxX, minZ, maxZ]
+for (const s of [-1, 1]) {
+  const x = s * DOOR_X;
+  areas.push([x - DOOR_W / 2 + M, x + DOOR_W / 2 - M, -HALF - T - M - 0.1, -HALF + M + 0.1]);
+  areas.push([x - ROOM_W / 2 + M, x + ROOM_W / 2 - M, -HALF - T - ROOM_D + M, -HALF - T - M]);
+  obstacles.push([x, roomZ - 1.4, 0.85, 2.8]);
+}
+areas.push([-HALF - T - M - 0.1, -HALF + M + 0.1, LZ - DW / 2 + M, LZ + DW / 2 - M]);
+areas.push([LX - LW / 2 + M, -HALF - T - M, LZ - LW / 2 + M, LZ + LW / 2 - M]);
+
+const inside = (q, x, z) => x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1;
+areas.push([-GATE_W / 2 + M, GATE_W / 2 - M, HALF - M - 0.1, START_Z + M + 0.1]);
+areas.push([-3 + M, 3 - M, START_Z + M, END - M]);
+
+function canStand(x, z, feet = 0) {
+  return areas.some(a => x >= a[0] && x <= a[1] && z >= a[2] && z <= a[3]) &&
+    obstacles.every(o => Math.hypot(x - o[0], z - o[1]) > o[2] || feet > (o[3] ?? H) - 0.35) &&
+    !platforms.some(q => inside(q, x, z) && feet < q.y1 - 0.45 && feet + 1.2 > q.y0);
+}
+
+const head = new THREE.Vector3(), forward = new THREE.Vector3();
+function walk(strafe, ahead, dt) {
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldPosition(head);
+  cam.getWorldDirection(forward);
+  forward.y = 0;
+  forward.normalize();
+  const dx = (forward.x * ahead - forward.z * strafe) * 2.5 * dt;
+  const dz = (forward.z * ahead + forward.x * strafe) * 2.5 * dt;
+  // Check each direction on its own so you slide along walls
+  if (canStand(head.x + dx, head.z, rig.position.y)) { rig.position.x += dx; head.x += dx; }
+  if (canStand(head.x, head.z + dz, rig.position.y)) rig.position.z += dz;
+}
+
+function turn(angle) {
+  renderer.xr.getCamera().getWorldPosition(head);
+  const x = rig.position.x - head.x, z = rig.position.z - head.z;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  rig.position.x = head.x + x * c + z * s;
+  rig.position.z = head.z - x * s + z * c;
+  rig.rotation.y += angle;
+}
+
+// ---------- Start Game button ----------
+const btnCanvas = document.createElement('canvas');
+btnCanvas.width = 1024;
+btnCanvas.height = 320;
+const btnTex = new THREE.CanvasTexture(btnCanvas);
+btnTex.colorSpace = THREE.SRGBColorSpace;
+let label = 'START GAME', hovered = false, resetTimer;
+
+function drawButton() {
+  const g = btnCanvas.getContext('2d');
+  g.fillStyle = hovered ? '#1f8f46' : '#10151b';
+  g.fillRect(0, 0, 1024, 320);
+  g.lineWidth = 24;
+  g.strokeStyle = hovered ? '#eafff0' : '#4dff7a';
+  g.strokeRect(12, 12, 1000, 296);
+  g.fillStyle = hovered ? '#ffffff' : '#4dff7a';
+  g.font = 'bold 130px monospace';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(label, 512, 165);
+  btnTex.needsUpdate = true;
+}
+drawButton();
+
+const button = mesh(new THREE.PlaneGeometry(0.8, 0.25),
+  new THREE.MeshBasicMaterial({ map: btnTex, toneMapped: false }), 0, 1.3, 4.4);
+
+// ---------- Interaction ----------
+const raycaster = new THREE.Raycaster();
+const hitTest = () => raycaster.intersectObject(button)[0];
+
+function startGame() {
+  sfx.button();
+  openGate(); // Start Game also opens the wall
+  label = 'STARTING...';
+  drawButton();
+  window.dispatchEvent(new CustomEvent('startgame')); // hook your game in here
+  clearTimeout(resetTimer);
+  resetTimer = setTimeout(() => { label = 'START GAME'; drawButton(); }, 2000);
+}
+
+function press() {
+  if (hitTest()) startGame();
+  if (raycaster.intersectObject(gateButton).length) openGate();
+}
+
+function aim(c) {
+  c.updateWorldMatrix(true, false);
+  raycaster.ray.origin.setFromMatrixPosition(c.matrixWorld);
+  raycaster.ray.direction.set(0, 0, -1).transformDirection(c.matrixWorld);
+}
+
+const rayGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
+const controllers = [0, 1].map(i => {
+  const c = renderer.xr.getController(i);
+  const ray = new THREE.Line(rayGeo, new THREE.LineBasicMaterial({ color: 0xffffff }));
+  ray.visible = false;
+  c.add(ray);
+  const state = { c, ray, source: null };
+  c.addEventListener('connected', e => { state.source = e.data; ray.visible = true; });
+  c.addEventListener('disconnected', () => { state.source = null; ray.visible = false; });
+  c.addEventListener('select', () => { aim(c); press(); });
+  const grip = renderer.xr.getControllerGrip(i);
+  state.grip = grip;
+  body.add(c, grip);
+  return state;
+});
+
+// Computer fallback
+const pointer = new THREE.Vector2(2, 2), keys = {};
+let drag = null, moved = 0;
+const el = renderer.domElement;
+const setPointer = e => pointer.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+el.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; moved = 0; setPointer(e); });
+el.addEventListener('pointermove', e => {
+  setPointer(e);
+  if (!drag || renderer.xr.isPresenting) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  moved += Math.abs(dx) + Math.abs(dy);
+  camera.rotation.y += dx * 0.004;
+  camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x + dy * 0.004, -1.2, 1.2);
+  drag = { x: e.clientX, y: e.clientY };
+});
+el.addEventListener('pointerup', e => {
+  drag = null;
+  if (renderer.xr.isPresenting || moved > 8) return;
+  setPointer(e);
+  raycaster.setFromCamera(pointer, camera);
+  press();
+});
+el.addEventListener('pointercancel', () => { drag = null; });
+addEventListener('keydown', e => { keys[e.code] = true; });
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+scene.traverse(o => {
+  if (!o.isMesh || !o.material.isMeshStandardMaterial) return;
+  o.receiveShadow = true;
+  o.castShadow = !o.material.transparent && o.material !== ceilMat && o !== leaves;
+});
+renderer.shadowMap.needsUpdate = true;
+
+// ---------- Gorilla-style arm movement ----------
+const ARM = 1.3;      // arm length multiplier
+const HAND_R = 0.08;  // size of the hand
+const JUMP = 1.15;    // extra push when you let go
+const walls = [];
+scene.updateMatrixWorld(true);
+scene.traverse(o => { if (o.isMesh && (o.material === wallMat || o.material === timber || o.material === deck || o.material === ice)) walls.push(new THREE.Box3().setFromObject(o)); });
+
+// Distance from a point to the nearest solid thing, and which way is out
+const near = new THREE.Vector3(), out = new THREE.Vector3(), best = new THREE.Vector3();
+function surface(p) {
+  if (inSpace) return spaceSurface(p);
+  let d = p.y;
+  best.set(0, 1, 0);
+  for (const b of walls) {
+    b.clampPoint(p, near);
+    let dist = p.distanceTo(near);
+    if (dist > 0) out.subVectors(p, near).divideScalar(dist);
+    else { // inside: leave by the closest face
+      dist = -Infinity;
+      for (const [axis, v] of [['x', 1], ['y', 1], ['z', 1]]) {
+        for (const [face, sign] of [[b.min[axis], -v], [b.max[axis], v]]) {
+          const depth = (p[axis] - face) * sign;
+          if (depth > dist) { dist = depth; out.set(0, 0, 0)[axis] = sign; }
+        }
+      }
+    }
+    if (dist < d) { d = dist; best.copy(out); }
+  }
+  for (const o of obstacles) {
+    const dx = p.x - o[0], dz = p.z - o[1], flat = Math.hypot(dx, dz) || 0.001;
+    const side = flat - (o[2] - 0.12), over = p.y - (o[3] ?? H);
+    let dist;
+    if (side > 0 && over > 0) { dist = Math.hypot(side, over); out.set(dx / flat * side, over, dz / flat * side).divideScalar(dist); }
+    else if (side > over) { dist = side; out.set(dx / flat, 0, dz / flat); }
+    else { dist = over; out.set(0, 1, 0); }
+    if (dist < d) { d = dist; best.copy(out); }
+  }
+  let ring = null;
+  const fromAxis = Math.hypot(p.x, p.z - RZ) || 0.001;
+  for (const r of rings) {
+    const side = fromAxis - 0.95, over = p.y - r.position.y; // ring radius 0.95
+    const len = Math.hypot(side, over) || 0.001;
+    const dist = len - 0.07; // tube thickness
+    if (dist < d) {
+      d = dist;
+      ring = r;
+      best.set(p.x / fromAxis * side / len, over / len, (p.z - RZ) / fromAxis * side / len);
+    }
+  }
+  return { d, n: best, ring };
+}
+
+// ---------- Anti-gravity beam ----------
+const LIFT_RADIUS = 0.9, LIFT_TOP = 5, LIFT_SPEED = 1.6;
+const inBeam = p => Math.hypot(p.x, p.z - RZ) < LIFT_RADIUS;
+// eases your vertical speed towards a gentle rise that slows to a hover near the top
+function lift(speed, dt) {
+  const want = THREE.MathUtils.clamp((LIFT_TOP - rig.position.y) * 1.5, -LIFT_SPEED, LIFT_SPEED);
+  return speed + (want - speed) * Math.min(1, dt * 3);
+}
+
+walls.push(gateBox);
+
+const furTex = canvasTexture(256, (g, n) => { // fine hair strokes
+  g.fillStyle = '#4a382d';
+  g.fillRect(0, 0, n, n);
+  for (let i = 0; i < 2600; i++) {
+    g.strokeStyle = ['#2a1d15', '#6b5342', '#3a2a20', '#86705c'][i % 4];
+    const x = Math.random() * n, y = Math.random() * n;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.random() * 4 - 2, y + 6 + Math.random() * 10); g.stroke();
+  }
+}, 2, 2);
+const fur = std(0xffffff, { map: furTex, bumpMap: furTex, bumpScale: 3, roughness: 1 });
+const skin = std(0x2e2522, { roughness: 0.65 }), pad = std(0x57433c, { roughness: 0.8 }), nail = std(0x141010, { roughness: 0.35 });
+
+// a muscly limb one unit long, roughened so the outline looks furry
+function limbGeometry(radii) {
+  const points = radii.map((r, i) => new THREE.Vector2(r, i / (radii.length - 1) - 0.5));
+  const geo = new THREE.LatheGeometry(points, 20);
+  const at = geo.attributes.position;
+  for (let i = 0; i < at.count; i++) {
+    const rough = 1 + 0.09 * Math.sin(at.getX(i) * 310 + at.getY(i) * 47) * Math.sin(at.getZ(i) * 270);
+    at.setX(i, at.getX(i) * rough);
+    at.setZ(i, at.getZ(i) * rough);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+const upperGeo = limbGeometry([0.075, 0.092, 0.098, 0.085, 0.066, 0.056]); // shoulder to elbow
+const foreGeo = limbGeometry([0.058, 0.082, 0.088, 0.076, 0.058, 0.048]);  // elbow to wrist
+const jointGeo = new THREE.SphereGeometry(1, 16, 12);
+const capsule = (r, len) => new THREE.CapsuleGeometry(r, len, 4, 10);
+
+function makeHand() {
+  const hand = new THREE.Group();
+  mesh(jointGeo, skin, 0, 0, 0.005, hand).scale.set(0.085, 0.045, 0.085);   // palm
+  mesh(jointGeo, pad, 0, -0.03, 0, hand).scale.set(0.062, 0.022, 0.062);
+  mesh(jointGeo, fur, 0, 0.008, 0.075, hand).scale.set(0.068, 0.052, 0.06); // furry wrist
+  [-0.057, -0.019, 0.019, 0.057].forEach((x, i) => {
+    const long = i === 1 || i === 2 ? 0.012 : 0;
+    mesh(jointGeo, skin, x, 0.012, -0.068, hand).scale.setScalar(0.024); // knuckle
+    mesh(capsule(0.019, 0.035 + long), skin, x, 0.004, -0.1, hand).rotation.x = Math.PI / 2;
+    mesh(capsule(0.017, 0.028), skin, x, -0.016, -0.14 - long, hand).rotation.x = Math.PI / 2 - 0.55;
+    mesh(jointGeo, nail, x, -0.014, -0.162 - long, hand).scale.set(0.011, 0.007, 0.014);
+  });
+  const thumb = mesh(capsule(0.022, 0.05), skin, 0.092, -0.012, -0.015, hand);
+  thumb.rotation.set(Math.PI / 2, 0, 0.7);
+  mesh(capsule(0.019, 0.025), skin, 0.118, -0.026, -0.062, hand).rotation.set(Math.PI / 2 - 0.3, 0, 0.2);
+  return hand;
+}
+
+for (const s of controllers) {
+  s.hand = makeHand();
+  s.arm = new THREE.Group();
+  s.upper = mesh(upperGeo, fur, 0, 0, 0, s.arm);
+  s.fore = mesh(foreGeo, fur, 0, 0, 0, s.arm);
+  s.shoulderBall = mesh(jointGeo, fur, 0, 0, 0, s.arm);
+  s.shoulderBall.scale.setScalar(0.1);
+  s.elbowBall = mesh(jointGeo, fur, 0, 0, 0, s.arm);
+  s.elbowBall.scale.setScalar(0.06);
+  s.hand.visible = s.arm.visible = false;
+  scene.add(s.hand, s.arm);
+  s.anchor = new THREE.Vector3();
+  s.stuck = false;
+}
+
+const velocity = new THREE.Vector3(), push = new THREE.Vector3(), target = new THREE.Vector3();
+const shoulder = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), span = new THREE.Vector3();
+let wasHolding = false, touched = false;
+const elbow = new THREE.Vector3(), wrist = new THREE.Vector3(), bend = new THREE.Vector3(), along = new THREE.Vector3();
+
+function bone(part, from, to) {
+  part.position.addVectors(from, to).multiplyScalar(0.5);
+  along.subVectors(to, from);
+  part.scale.y = along.length();
+  part.quaternion.setFromUnitVectors(up, along.normalize());
+}
+
+function ground(x, z) {
+  let g = 0;
+  for (const o of obstacles) {
+    const top = o[3] ?? H;
+    if (top < 2.5 && rig.position.y > top - 0.35 && Math.hypot(x - o[0], z - o[1]) < o[2]) g = Math.max(g, top);
+  }
+  for (const q of platforms) {
+    if (inside(q, x, z) && q.y1 <= rig.position.y + 0.45) g = Math.max(g, q.y1);
+  }
+  return g;
+}
+
+function moveBody(move) {
+  if (inSpace) return spaceMove(move);
+  body.localToWorld(head.copy(camera.position));
+  const stuckAlready = !canStand(head.x, head.z, rig.position.y); // never trap the player
+  for (const axis of ['x', 'z']) {
+    const x = head.x + (axis === 'x' ? move.x : 0), z = head.z + (axis === 'z' ? move.z : 0);
+    if (stuckAlready || canStand(x, z, rig.position.y)) {
+      rig.position[axis] += move[axis];
+      head[axis] += move[axis];
+    } else velocity[axis] = 0;
+  }
+  const floor = ground(head.x, head.z);
+  let ceiling = Math.abs(head.x) < HALF && Math.abs(head.z) < HALF ? H - 1.8 : 0.9;
+  if (head.z > HALF + T) ceiling = 4; // open sky in level 2
+  for (const q of platforms) { // don't jump up through the balcony
+    if (inside(q, head.x, head.z) && rig.position.y < q.y1 - 0.45) ceiling = Math.min(ceiling, q.y0 - 1.3);
+  }
+  rig.position.y = Math.min(rig.position.y + move.y, Math.max(ceiling, floor));
+  if (rig.position.y <= floor) {
+    rig.position.y = floor;
+    velocity.y = Math.max(velocity.y, 0);
+    if (!wasHolding) { velocity.x *= 0.85; velocity.z *= 0.85; }
+  }
+}
+
+function gorilla(dt) {
+  rig.updateMatrixWorld(true);
+  push.set(0, 0, 0);
+  let holding = 0;
+  for (const s of controllers) {
+    s.hand.visible = s.arm.visible = !!s.source;
+    if (!s.source) { s.stuck = false; continue; }
+    // Where your real hand is, with the arm stretched out from your head
+    target.copy(s.grip.position).sub(camera.position).multiplyScalar(ARM).add(camera.position);
+    body.localToWorld(target);
+    if (s.stuck && s.ring) {
+      s.anchor.y += s.ring.position.y - s.ringY;
+      s.ringY = s.ring.position.y;
+    }
+    const hit = surface(target);
+    if (s.stuck && (hit.d > HAND_R + 0.015 || s.anchor.distanceTo(target) > 1)) s.stuck = false;
+    if (!s.stuck && hit.d < HAND_R) {
+      s.stuck = true;
+      s.ring = hit.ring;
+      s.ringY = hit.ring ? hit.ring.position.y : 0;
+      s.anchor.copy(target).addScaledVector(hit.n, HAND_R - hit.d);
+      s.source.gamepad?.hapticActuators?.[0]?.pulse(0.3, 25);
+      sfx.slap(!!hit.ring);
+    }
+    if (s.stuck) { push.add(span.subVectors(s.anchor, target)); holding++; }
+    s.hand.position.copy(s.stuck ? s.anchor : target);
+    s.hand.quaternion.copy(s.c.quaternion).premultiply(rig.quaternion);
+  }
+  if (holding) {
+    push.divideScalar(holding);
+    span.copy(push).divideScalar(Math.max(dt, 0.001));
+    velocity.lerp(span, 0.35).clampLength(0, 6);
+    moveBody(push);
+  } else {
+    if (wasHolding) velocity.multiplyScalar(JUMP).clampLength(0, 6.5);
+    body.localToWorld(head.copy(camera.position));
+    if (inSpace) velocity.multiplyScalar(Math.exp(-0.15 * dt)); // you just keep drifting
+    else if (inBeam(head)) {
+      velocity.y = lift(velocity.y, dt);
+      velocity.x *= Math.exp(-dt); // drift gently while floating
+      velocity.z *= Math.exp(-dt);
+    } else velocity.y -= 9.8 * dt;
+    wasHolding = false;
+    moveBody(span.copy(velocity).multiplyScalar(dt));
+  }
+  wasHolding = holding > 0;
+
+  // Arms from your shoulders to your hands
+  rig.updateMatrixWorld(true);
+  let touching = false;
+  controllers.forEach(s => {
+    if (!s.source) return;
+    const side = s.source.handedness === 'left' ? -1 : 1;
+    const yaw = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ').y;
+    body.localToWorld(shoulder.set(side * 0.22, -0.3, 0.07).applyAxisAngle(up, yaw).add(camera.position));
+    s.hand.scale.x = -side; // puts each thumb on the inside
+    wrist.set(0, 0, 0.09).applyQuaternion(s.hand.quaternion).add(s.hand.position);
+
+    // bend the elbow outwards, down and back
+    span.subVectors(wrist, shoulder);
+    const reach = span.length() || 0.001;
+    span.divideScalar(reach);
+    const half = Math.max(0.4, reach / 2);
+    bend.set(side, -0.7, 0.5).applyAxisAngle(up, yaw + rig.rotation.y);
+    bend.addScaledVector(span, -bend.dot(span)).normalize();
+    elbow.copy(shoulder).addScaledVector(span, reach / 2)
+      .addScaledVector(bend, Math.sqrt(Math.max(0, half * half - reach * reach / 4)));
+
+    bone(s.upper, shoulder, elbow);
+    bone(s.fore, elbow, wrist);
+    s.shoulderBall.position.copy(shoulder);
+    s.elbowBall.position.copy(elbow);
+    if (s.hand.position.distanceTo(button.position) < 0.25) touching = true; // slap the button
+    if (s.hand.position.distanceTo(gateButton.position) < 0.3) openGate();
+  });
+  if (touching && !touched) startGame();
+  touched = touching;
+}
+
+function resetMovement() {
+  velocity.set(0, 0, 0);
+  wasHolding = false;
+  for (const s of controllers) s.stuck = false;
+}
+renderer.xr.addEventListener('sessionstart', () => { resetMovement(); body.position.y = -0.45; button.position.y = 1.0; });
+renderer.xr.addEventListener('sessionend', () => {
+  if (inSpace) leaveSpace();
+  resetMovement();
+  body.position.y = 0;
+  button.position.y = 1.3;
+  rig.position.set(0, 0, 6);
+  rig.rotation.y = 0;
+  for (const s of controllers) s.hand.visible = s.arm.visible = false;
+});
+
+// ---------- Zero-gravity facility (reached from the top of the beam) ----------
+let inSpace = false, flash = 0;
+camera.far = 300;
+camera.updateProjectionMatrix();
+
+const lobbyHands = controllers.flatMap(c => [c.hand, c.arm]);
+const lobbyStuff = scene.children.filter(o => o !== rig && !lobbyHands.includes(o));
+const lobbySky = scene.background;
+const spaceSky = new THREE.Color(0x02030a);
+const facility = new THREE.Group();
+facility.visible = false;
+scene.add(facility);
+
+const hull = std(0x2a3346, { metalness: 0.75, roughness: 0.35 });
+const plate = std(0xc9d3e6, { metalness: 0.5, roughness: 0.3 });
+const cyan = glow(0x39e6ff), pink = glow(0xff3fd0), amber = glow(0xffb43f);
+const add = (geo, mat, x, y, z) => mesh(geo, mat, x, y, z, facility);
+const solids = [], orbs = [], hoops = [], spinners = []; // things you can push off
+
+// a solid block with glowing edge strips
+function module(x, y, z, w, h, d, neon = cyan, mat = hull) {
+  add(new THREE.BoxGeometry(w, h, d), mat, x, y, z);
+  for (const sy of [-1, 1]) {
+    for (const sz of [-1, 1]) add(new THREE.BoxGeometry(w * 1.01, 0.05, 0.05), neon, x, y + sy * h / 2, z + sz * d / 2);
+    for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.05, 0.05, d * 1.01), neon, x + sx * w / 2, y + sy * h / 2, z);
+  }
+  solids.push(new THREE.Box3(
+    new THREE.Vector3(x - w / 2, y - h / 2, z - d / 2), new THREE.Vector3(x + w / 2, y + h / 2, z + d / 2)));
+}
+
+// Arrival dock and a chain of grab points leading to the core
+module(0, -1.4, 2, 6, 0.4, 6, cyan, plate);
+for (const x of [-2.6, 2.6]) module(x, 0, -1, 0.14, 0.14, 7, amber, plate);   // hand rails
+for (let i = 0; i < 9; i++) {
+  const z = -5 - i * 4, side = i % 2 ? 1 : -1;
+  module(side * 2.2, Math.sin(i * 1.3) * 1.5, z, 0.9, 0.9, 0.9, i % 3 ? cyan : pink);
+  module(-side * 1.6, Math.cos(i) * 1.2 - 0.5, z - 2, 0.14, 2.6, 0.14, amber, plate);
+}
+// Floating labs and decks further out
+for (let i = 0; i < 34; i++) {
+  const a = i * 2.4, r = 9 + (i % 5) * 2.4, z = 20 - i * 2.1;
+  module(Math.cos(a) * r, Math.sin(a) * r, z, 2 + i % 3, 0.8 + i % 2, 2.5 + i % 4, [cyan, pink, amber][i % 3]);
+}
+
+// Giant structural rings and the beams joining them
+for (let z = 30; z >= -66; z -= 16) {
+  add(new THREE.TorusGeometry(24, 1, 8, 8), hull, 0, 0, z);
+  add(new THREE.TorusGeometry(22.8, 0.12, 6, 8), z % 32 ? cyan : pink, 0, 0, z);
+  hoops.push({ z, radius: 24, tube: 1 });
+}
+for (let i = 0; i < 8; i++) {
+  const a = i / 8 * Math.PI * 2, x = Math.cos(a) * 24, y = Math.sin(a) * 24;
+  add(new THREE.BoxGeometry(0.7, 0.7, 96), hull, x, y, -18);
+  add(new THREE.BoxGeometry(0.15, 0.15, 96), cyan, x * 0.975, y * 0.975, -18);
+}
+
+// Reactor core
+const CORE = new THREE.Vector3(0, 0, -48);
+add(new THREE.IcosahedronGeometry(3, 1), glow(0x9ff6ff), CORE.x, CORE.y, CORE.z);
+add(new THREE.IcosahedronGeometry(3.5, 1), new THREE.MeshBasicMaterial({ color: 0x39e6ff, wireframe: true }), CORE.x, CORE.y, CORE.z);
+orbs.push({ c: CORE, r: 3.5 });
+[5, 6.5, 8].forEach((r, i) => {
+  const ring = add(new THREE.TorusGeometry(r, 0.18, 10, 64), i === 1 ? pink : plate, CORE.x, CORE.y, CORE.z);
+  spinners.push({ ring, speed: 0.25 + i * 0.15 });
+});
+function spaceHalo(color, size, v, opacity) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: haloTex, color, opacity, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  }));
+  sp.position.copy(v);
+  sp.scale.set(size, size, 1);
+  facility.add(sp);
+}
+spaceHalo(0x39e6ff, 26, CORE, 0.6);
+
+// Stars and a planet outside
+const stars = new Float32Array(2500 * 3), v = new THREE.Vector3();
+for (let i = 0; i < 2500; i++) {
+  v.randomDirection().multiplyScalar(140 + Math.random() * 40);
+  stars.set([v.x, v.y, v.z], i * 3);
+}
+const starGeo2 = new THREE.BufferGeometry();
+starGeo2.setAttribute('position', new THREE.BufferAttribute(stars, 3));
+facility.add(new THREE.Points(starGeo2, new THREE.PointsMaterial({ color: 0xffffff, size: 0.6 })));
+const planetTex = canvasTexture(512, (g, n) => {
+  for (let y = 0; y < n; y += 6) {
+    g.fillStyle = `hsl(${215 + Math.sin(y * 0.03) * 35},60%,${30 + Math.sin(y * 0.09) * 14 + Math.random() * 8}%)`;
+    g.fillRect(0, y, n, 6);
+  }
+});
+add(new THREE.SphereGeometry(32, 48, 32), std(0xffffff, { map: planetTex, emissive: 0x0a1a3a }), -70, -30, -110);
+spaceHalo(0x4a8cff, 90, new THREE.Vector3(-70, -30, -112), 0.35);
+
+// Portal back to the lobby, just behind where you arrive
+const PORTAL = new THREE.Vector3(0, 0.3, 8);
+add(new THREE.TorusGeometry(1.4, 0.12, 12, 48), pink, PORTAL.x, PORTAL.y, PORTAL.z);
+add(new THREE.PlaneGeometry(2.1, 0.7), textSign('BACK TO LOBBY', '#ff9be8'), PORTAL.x, 2.3, PORTAL.z).rotation.y = Math.PI;
+spaceHalo(0xff3fd0, 3.5, PORTAL, 0.45);
+
+// Lighting
+facility.add(new THREE.HemisphereLight(0x9fc4ff, 0x221a3a, 1.4));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+sun.position.set(20, 30, 10);
+facility.add(sun);
+for (const [color, x, y, z, power] of [[0x39e6ff, 0, 0, -42, 500], [0xffb43f, 0, 3, 0, 40], [0xff3fd0, 0, 4, -22, 200]]) {
+  const l = new THREE.PointLight(color, power, 40, 2);
+  l.position.set(x, y, z);
+  facility.add(l);
+}
+
+// Flash that covers the jump between maps
+const flashMat = new THREE.MeshBasicMaterial({
+  color: 0xbff6ff, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, toneMapped: false
+});
+const flashBall = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), flashMat);
+flashBall.renderOrder = 999;
+flashBall.visible = false;
+camera.add(flashBall);
+
+// --- zero-gravity physics ---
+const sNear = new THREE.Vector3(), sOut = new THREE.Vector3(), sBest = new THREE.Vector3();
+function spaceSurface(p) {
+  let d = Infinity;
+  for (const b of solids) {
+    b.clampPoint(p, sNear);
+    let dist = p.distanceTo(sNear);
+    if (dist > 0) sOut.subVectors(p, sNear).divideScalar(dist);
+    else { // inside: leave by the closest face
+      dist = -Infinity;
+      for (const axis of ['x', 'y', 'z']) {
+        for (const [face, sign] of [[b.min[axis], -1], [b.max[axis], 1]]) {
+          const depth = (p[axis] - face) * sign;
+          if (depth > dist) { dist = depth; sOut.set(0, 0, 0)[axis] = sign; }
+        }
+      }
+    }
+    if (dist < d) { d = dist; sBest.copy(sOut); }
+  }
+  for (const o of orbs) {
+    const len = p.distanceTo(o.c) || 0.001;
+    if (len - o.r < d) { d = len - o.r; sBest.subVectors(p, o.c).divideScalar(len); }
+  }
+  for (const h of hoops) {
+    const axis = Math.hypot(p.x, p.y) || 0.001, side = axis - h.radius, along = p.z - h.z;
+    const len = Math.hypot(side, along) || 0.001;
+    if (len - h.tube < d) { d = len - h.tube; sBest.set(p.x / axis * side / len, p.y / axis * side / len, along / len); }
+  }
+  return { d, n: sBest, ring: null };
+}
+
+function spaceMove(move) {
+  rig.position.add(move);
+  rig.updateMatrixWorld(true);
+  body.localToWorld(head.copy(camera.position));
+  const hit = spaceSurface(head);
+  if (hit.d < 0.3) { // bounce gently off anything you fly into
+    rig.position.addScaledVector(hit.n, 0.3 - hit.d);
+    const into = velocity.dot(hit.n);
+    if (into < 0) velocity.addScaledVector(hit.n, -1.3 * into);
+  }
+  // soft force field around the whole facility
+  for (const [axis, min, max] of [['x', -21, 21], ['y', -21, 21], ['z', -66, 30]]) {
+    const over = head[axis] < min ? min - head[axis] : head[axis] > max ? max - head[axis] : 0;
+    if (over) { rig.position[axis] += over; velocity[axis] *= -0.4; }
+  }
+}
+
+const aimWay = new THREE.Vector3(), sideWay = new THREE.Vector3();
+function thrust(strafe, ahead, rise, dt) { // little jet pack, so you never get stranded
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldDirection(aimWay);
+  sideWay.crossVectors(aimWay, up).normalize();
+  velocity.addScaledVector(aimWay, ahead * 3 * dt).addScaledVector(sideWay, strafe * 3 * dt);
+  velocity.y += rise * 3 * dt;
+  velocity.clampLength(0, 6);
+}
+
+function warp(toSpace, x, y, z) {
+  sfx.warp(); // same rift sound going either way
+  inSpace = toSpace;
+  for (const o of lobbyStuff) o.visible = !toSpace;
+  facility.visible = toSpace;
+  scene.background = toSpace ? spaceSky : lobbySky;
+  camera.getWorldPosition(head);
+  rig.position.x += x - head.x;
+  rig.position.z += z - head.z;
+  rig.position.y = toSpace ? rig.position.y + y - head.y : y;
+  rig.updateMatrixWorld(true);
+  resetMovement();
+  jumpSpeed = 0;
+  flash = 1;
+}
+const enterSpace = () => warp(true, 0, 0.3, 3);
+const leaveSpace = () => warp(false, 0, 0, 6);
+
+function updateSpace(dt) {
+  if (!renderer.xr.isPresenting) {
+    const key = c => keys[c] ? 1 : 0;
+    thrust(key('KeyD') - key('KeyA'), key('KeyW') - key('KeyS'), key('Space') - key('ShiftLeft'), dt);
+    velocity.multiplyScalar(Math.exp(-0.5 * dt));
+    spaceMove(sideWay.copy(velocity).multiplyScalar(dt));
+  }
+  for (const sp of spinners) {
+    sp.ring.rotation.x += dt * sp.speed;
+    sp.ring.rotation.y += dt * sp.speed * 0.7;
+  }
+  camera.getWorldPosition(head);
+  if (head.distanceTo(PORTAL) < 1.2) leaveSpace();
+}
+
+function updateWorld(dt, t) {
+  if (inSpace) updateSpace(dt);
+  else {
+    updateLevel(dt, t);
+    camera.getWorldPosition(head);
+    if (inBeam(head) && rig.position.y > LIFT_TOP - 0.3) enterSpace(); // out of the top of the beam
+  }
+  flash = Math.max(0, flash - dt * 1.2);
+  flashMat.opacity = flash;
+  flashBall.visible = flash > 0;
+}
+
+// ---------- Sound (made in code, so there are no audio files) ----------
+let actx = null, master, noiseData, loops, nextCrackle = 0, nextNote = 0, noteIndex = 0;
+
+function startAudio() { // browsers only allow sound after a click, tap or Enter VR
+  if (!actx) {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    master = actx.createGain();
+    master.gain.value = 0.6;
+    master.connect(actx.destination);
+    noiseData = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate);
+    const d = noiseData.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    loops = {
+      hum: drone([55, 82.5], 'sine'),           // bunker
+      space: drone([110, 165, 220.7], 'sine'),  // zero gravity
+      beam: drone([220, 331], 'triangle'),      // anti-gravity beam
+      portal: drone([262, 265, 393, 527], 'sine') // shimmering portal
+    };
+  }
+  if (actx.state === 'suspended') actx.resume();
+}
+for (const type of ['pointerdown', 'keydown', 'click']) addEventListener(type, startAudio, true);
+renderer.xr.addEventListener('sessionstart', startAudio);
+
+function drone(freqs, type) {
+  const gain = actx.createGain();
+  gain.gain.value = 0;
+  gain.connect(master);
+  for (const f of freqs) {
+    const o = actx.createOscillator();
+    o.type = type;
+    o.frequency.value = f;
+    o.connect(gain);
+    o.start();
+  }
+  return gain;
+}
+
+function fade(gain, length, peak) {
+  const now = actx.currentTime;
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
+}
+
+// a single note that can slide in pitch
+function tone(freq, length, volume, type = 'sine', endFreq = freq, delay = 0) {
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain(), at = actx.currentTime + delay;
+  o.type = type;
+  o.frequency.setValueAtTime(freq, at);
+  o.frequency.exponentialRampToValueAtTime(endFreq, at + length);
+  g.gain.setValueAtTime(0.0001, actx.currentTime);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(volume, at + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + length);
+  o.connect(g).connect(master);
+  o.start(at);
+  o.stop(at + length + 0.05);
+}
+
+// a burst of filtered noise, for thuds, splashes and whooshes
+function noise(length, volume, freq, endFreq = freq) {
+  if (!actx) return;
+  const src = actx.createBufferSource(), filter = actx.createBiquadFilter(), g = actx.createGain();
+  src.buffer = noiseData;
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(freq, actx.currentTime);
+  filter.frequency.exponentialRampToValueAtTime(endFreq, actx.currentTime + length);
+  fade(g, length, volume);
+  src.connect(filter).connect(g).connect(master);
+  src.start(actx.currentTime, Math.random());
+  src.stop(actx.currentTime + length + 0.05);
+}
+
+// Rift ride: rushing wind, deep rumble, a floating choir-like chord and falling sparkles
+function swell(gain, peak, rise, length) { // fade in, hold, fade out
+  const now = actx.currentTime;
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(peak, now + rise);
+  gain.gain.setValueAtTime(peak, now + length * 0.65);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
+}
+
+function rift() {
+  if (!actx) return;
+  const now = actx.currentTime, LENGTH = 6.5;
+  function layer(source, type, freq, peak, rise) {
+    const filter = actx.createBiquadFilter(), g = actx.createGain();
+    filter.type = type;
+    filter.frequency.setValueAtTime(freq, now);
+    swell(g, peak, rise, LENGTH);
+    source.connect(filter).connect(g).connect(master);
+    source.start(now);
+    source.stop(now + LENGTH + 0.05);
+    return filter;
+  }
+  function wind(type, freq, peak, rise) {
+    const src = actx.createBufferSource();
+    src.buffer = noiseData;
+    src.loop = true;
+    return layer(src, type, freq, peak, rise);
+  }
+  wind('lowpass', 120, 0.9, 0.3);                        // deep rumble
+  const rush = wind('bandpass', 400, 0.35, 0.8);         // wind rushing past
+  [[1.2, 1600], [2.2, 500], [3.4, 2000], [4.6, 600], [6, 1400]].forEach(
+    ([at, f]) => rush.frequency.exponentialRampToValueAtTime(f, now + at));
+  for (const f of [110, 164.8, 220, 329.6, 493.9]) {     // wide airy chord
+    for (const detune of [0.996, 1.004]) {
+      const o = actx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = f * detune;
+      layer(o, 'lowpass', 1100, 0.022, 1.5);
+    }
+  }
+  [1975, 1760, 1480, 1319, 1109, 988, 880, 740].forEach( // falling sparkles
+    (f, i) => tone(f * 2, 0.5, 0.05, 'sine', f * 2, 0.9 + i * 0.16));
+}
+
+const sfx = {
+  slap(metal) {
+    noise(0.09, 0.5, 500 + Math.random() * 300, 150);
+    tone(metal ? 420 : 140, metal ? 0.35 : 0.1, metal ? 0.18 : 0.25, 'sine', metal ? 400 : 70);
+  },
+  button() { [523, 659, 784].forEach((f, i) => tone(f, 0.25, 0.2, 'triangle', f, i * 0.09)); },
+  gate() { noise(2.4, 0.6, 180, 60); tone(70, 2.4, 0.2, 'sawtooth', 40); },
+  warp() { rift(); },
+  splash() { noise(0.7, 0.7, 1800, 300); },
+  win() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, 0.3, 0.22, 'triangle', f, i * 0.14)); }
+};
+
+// Jingle Bells (public domain) on soft music-box notes in the lounge: [pitch, beats]
+const noteE = 659, noteG = 784, noteC = 523, noteD = 587, noteF = 698;
+const tune = [[noteE, 1], [noteE, 1], [noteE, 2], [noteE, 1], [noteE, 1], [noteE, 2], [noteE, 1], [noteG, 1], [noteC, 1.5], [noteD, 0.5], [noteE, 4],
+  [noteF, 1], [noteF, 1], [noteF, 1.5], [noteF, 0.5], [noteF, 1], [noteE, 1], [noteE, 1], [noteE, 0.5], [noteE, 0.5], [noteE, 1], [noteD, 1], [noteD, 1], [noteE, 1], [noteD, 2], [noteG, 2]];
+
+function updateSound() {
+  if (!actx) return;
+  const now = actx.currentTime;
+  const set = (g, v) => g.gain.setTargetAtTime(v, now, 0.3);
+  camera.getWorldPosition(head);
+  set(loops.hum, inSpace ? 0 : 0.05);
+  set(loops.space, inSpace ? 0.035 : 0);
+  const fromBeam = Math.hypot(head.x, head.z - RZ);
+  set(loops.beam, inSpace ? 0 : 0.07 * Math.max(0, 1 - fromBeam / 5));
+  // the portal shimmers louder as you get closer
+  set(loops.portal, inSpace ? 0.08 * Math.max(0, 1 - head.distanceTo(PORTAL) / 8) : 0);
+  if (inSpace) return;
+
+  const fire = Math.max(0, 1 - Math.hypot(head.x - FX, head.z - LZ) / 7); // louder near the fireplace
+  if (fire > 0 && now > nextCrackle) {
+    noise(0.02 + Math.random() * 0.04, fire * (0.1 + Math.random() * 0.3), 800 + Math.random() * 2500);
+    nextCrackle = now + 0.03 + Math.random() * 0.2;
+  }
+  if (head.x < -HALF && now > nextNote) {
+    const [f, beats] = tune[noteIndex];
+    tone(f, beats * 0.4, 0.09, 'triangle');
+    tone(f * 2, beats * 0.25, 0.025);
+    nextNote = now + beats * 0.28;
+    noteIndex = (noteIndex + 1) % tune.length;
+    if (!noteIndex) nextNote += 2;
+  }
+}
+
+// ---------- Loop ----------
+const clock = new THREE.Clock();
+let turned = false;
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+  let over = false;
+
+  if (renderer.xr.isPresenting) {
+    gorilla(dt);
+    for (const s of controllers) {
+      if (!s.source) continue;
+      const axes = s.source.gamepad?.axes;
+      if (axes && axes.length >= 4) {
+        const x = axes[2], y = axes[3];
+        if (inSpace && s.source.handedness === 'left' && Math.hypot(x, y) > 0.2) thrust(x, -y, 0, dt);
+        if (s.source.handedness === 'right') {
+          if (Math.abs(x) > 0.7 && !turned) { turn(-Math.sign(x) * Math.PI / 4); turned = true; resetMovement(); }
+          if (Math.abs(x) < 0.3) turned = false;
+        }
+      }
+      aim(s.c);
+      const hit = hitTest();
+      s.ray.scale.z = hit ? hit.distance : 3;
+      if (hit) over = true;
+    }
+  } else {
+    const strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+    const ahead = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+    if (!inSpace && (strafe || ahead)) walk(strafe, ahead, dt);
+    raycaster.setFromCamera(pointer, camera);
+    over = !!hitTest();
+  }
+
+  if (over !== hovered) {
+    hovered = over;
+    button.scale.setScalar(over ? 1.1 : 1);
+    drawButton();
+  }
+
+  const pulse = 0.5 + 0.5 * Math.sin(t * 3);
+  warnLight.intensity = 3 + pulse * 9;
+  warnMat.color.setRGB(0.4 + pulse * 0.6, 0.03, 0.02);
+
+  rings.forEach((r, i) => { r.position.y = 1.3 + i * 1.1 + Math.sin(t * 1.2 + i * 2) * 0.18; r.rotation.z = t * (i % 2 ? -0.5 : 0.5); });
+  coreLight.intensity = 14 + Math.sin(t * 2.5) * 2;
+  bulbMats.forEach((m, i) => m.color.setHex([0xff4040, 0xffd23b, 0x3bff77, 0x3bb4ff][i]).multiplyScalar(0.7 + 0.3 * Math.sin(t * 3 + i * 1.6)));
+
+  flames.forEach((f, i) => { f.scale.y = 0.85 + 0.3 * Math.sin(t * 9 + i * 2.1); });
+  hearth.intensity = 18 + Math.sin(t * 11) * 1.5 + Math.sin(t * 23);
+
+  updateWorld(dt, t);
+  updateSound();
+
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
