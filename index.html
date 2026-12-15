@@ -1535,6 +1535,15 @@ function updateCore(dt) {
   if (coreState === 'charge' && coreTime > 1.6) burst();
   if (coreState === 'open' && coreTime > 20 && distance > 24) resetCore(); // it rebuilds once you leave
 
+  for (const s of controllers) {
+    const touching = !!s.source && s.hand.position.distanceTo(CORE) < 4;
+    if (touching && !s.onCore) {
+      sfx.zap();
+      s.source.gamepad?.hapticActuators?.[0]?.pulse(0.8, 80);
+    }
+    s.onCore = touching;
+  }
+
   if (coreState !== 'open') {
     const heat = coreState === 'charge' ? Math.min(1, coreTime / 1.6) : 0;
     plasma.uniforms.time.value = t * (1 + heat);
@@ -1596,6 +1605,79 @@ function updateCore(dt) {
   galaxy.attr.needsUpdate = true;
 }
 
+// --- small portals that explode when you fly through ---
+const gates = [];
+const gateColors = [0x39e6ff, 0xff3fd0, 0xffb43f];
+[[3, 1, -14], [-4, 2.5, -24], [5, -2, -33], [-3, 0, -40], [0, 5, -56], [6, 4, -20], [-7, -3, -30], [2, -5, -44]].forEach(([x, y, z], i) => {
+  const color = gateColors[i % 3];
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  facility.add(g);
+  const ringMat = glow(color);
+  mesh(new THREE.TorusGeometry(0.9, 0.07, 10, 40), ringMat, 0, 0, 0, g);
+  const inner = mesh(new THREE.TorusGeometry(0.6, 0.03, 8, 32), ringMat, 0, 0, 0, g);
+  const disc = mesh(new THREE.CircleGeometry(0.85, 32), new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
+  }), 0, 0, 0, g);
+  const light = new THREE.PointLight(color, 6, 8, 2);
+  g.add(light);
+  const count = 160, geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  const sparks = new THREE.Points(geo, new THREE.PointsMaterial({
+    map: haloTex, color, size: 0.35, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  }));
+  sparks.frustumCulled = false;
+  sparks.visible = false;
+  g.add(sparks);
+  const dirs = Array.from({ length: count }, () => new THREE.Vector3().randomDirection());
+  const shock = mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending
+  }), 0, 0, 0, g);
+  shock.visible = false;
+  gates.push({ g, color, inner, disc, light, sparks, dirs, shock, state: 'ready', age: 0, last: null, ringMat });
+});
+
+function updateGates(dt) {
+  camera.getWorldPosition(head);
+  const t = performance.now() / 1000;
+  for (const p of gates) {
+    p.inner.rotation.z += dt * 2;
+    if (p.state === 'ready') {
+      p.disc.material.opacity = 0.25 + 0.1 * Math.sin(t * 4 + p.g.position.x);
+      const rel = sideWay.subVectors(head, p.g.position);
+      const side = Math.sign(rel.z);
+      if (p.last !== null && side !== p.last && Math.hypot(rel.x, rel.y) < 1) { // flew through
+        p.state = 'boom'; p.age = 0;
+        p.sparks.visible = p.shock.visible = true;
+        p.disc.visible = p.inner.visible = p.ringMat.visible = false;
+        sfx.portalBoom();
+        flash = Math.max(flash, 0.35);
+        velocity.addScaledVector(rel.normalize(), 1.5);
+        for (const c of controllers) c.source?.gamepad?.hapticActuators?.[0]?.pulse(0.9, 200);
+      }
+      p.last = side || p.last;
+    } else {
+      p.age += dt;
+      const at = p.sparks.geometry.attributes.position;
+      for (let i = 0; i < p.dirs.length; i++) {
+        const r = 6 * (1 - Math.exp(-p.age * 2.2)) * (0.4 + (i % 7) / 10);
+        at.setXYZ(i, p.dirs[i].x * r, p.dirs[i].y * r, p.dirs[i].z * r);
+      }
+      at.needsUpdate = true;
+      p.sparks.material.opacity = Math.max(0, 1 - p.age / 2);
+      p.shock.scale.setScalar(Math.max(0.01, p.age * 9));
+      p.shock.material.opacity = Math.max(0, 0.6 * (1 - p.age / 0.8));
+      p.light.intensity = Math.max(0, 40 * (1 - p.age / 0.6));
+      if (p.age > 10) { // the portal reforms
+        p.state = 'ready'; p.last = null;
+        p.sparks.visible = p.shock.visible = false;
+        p.disc.visible = p.inner.visible = p.ringMat.visible = true;
+        p.light.intensity = 6;
+      }
+    }
+  }
+}
+
 function updateSpace(dt) {
   if (!renderer.xr.isPresenting) {
     const key = c => keys[c] ? 1 : 0;
@@ -1604,6 +1686,7 @@ function updateSpace(dt) {
     spaceMove(sideWay.copy(velocity).multiplyScalar(dt));
   }
   updateCore(dt);
+  updateGates(dt);
   for (const sp of spinners) {
     sp.ring.rotation.x += dt * sp.speed;
     sp.ring.rotation.y += dt * sp.speed * 0.7;
@@ -1626,14 +1709,19 @@ function updateWorld(dt, t) {
 }
 
 // ---------- Sound (made in code, so there are no audio files) ----------
-let actx = null, master, noiseData, loops, nextCrackle = 0, nextNote = 0, noteIndex = 0;
+let actx = null, fx, master, noiseData, loops, nextCrackle = 0, nextPing = 0, nextNote = 0, noteIndex = 0;
 
 function startAudio() { // browsers only allow sound after a click, tap or Enter VR
   if (!actx) {
     actx = new (window.AudioContext || window.webkitAudioContext)();
     master = actx.createGain();
     master.gain.value = 0.6;
-    master.connect(actx.destination);
+    const limiter = actx.createDynamicsCompressor(); // stops anything getting painfully loud
+    limiter.threshold.value = -16;
+    limiter.ratio.value = 8;
+    master.connect(limiter);
+    limiter.connect(actx.destination);
+    fx = makeEffects();
     noiseData = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate);
     const d = noiseData.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -1641,13 +1729,68 @@ function startAudio() { // browsers only allow sound after a click, tap or Enter
       hum: drone([55, 82.5], 'sine'),           // bunker
       space: drone([110, 165, 220.7], 'sine'),  // zero gravity
       beam: drone([220, 331], 'triangle'),      // anti-gravity beam
-      portal: drone([262, 265, 393, 527], 'sine') // shimmering portal
+      portal: drone([196, 294], 'sine')            // soft portal hum
     };
   }
   if (actx.state === 'suspended') actx.resume();
 }
 for (const type of ['pointerdown', 'keydown', 'click']) addEventListener(type, startAudio, true);
 renderer.xr.addEventListener('sessionstart', startAudio);
+
+// anything sent to "fx" gets a big metallic hall reverb and bouncing echoes
+function makeEffects() {
+  const input = actx.createGain();
+  const room = actx.createConvolver();
+  const impulse = actx.createBuffer(2, actx.sampleRate * 2.5, actx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = impulse.getChannelData(c);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
+  }
+  room.buffer = impulse;
+  const wet = actx.createGain();
+  wet.gain.value = 0.35;
+  input.connect(room).connect(wet).connect(master);
+  const delay = actx.createDelay(1), feedback = actx.createGain(), damp = actx.createBiquadFilter();
+  delay.delayTime.value = 0.27;
+  feedback.gain.value = 0.42;
+  damp.type = 'lowpass';
+  damp.frequency.value = 3200;
+  input.connect(delay).connect(damp).connect(feedback).connect(delay);
+  damp.connect(master);
+  return input;
+}
+
+// a sweeping synth voice with echo
+function synth(freq, endFreq, length, volume, type = 'sawtooth', delay = 0, cutoff = 4000) {
+  if (!actx) return;
+  const o = actx.createOscillator(), filter = actx.createBiquadFilter(), g = actx.createGain();
+  const at = actx.currentTime + delay;
+  o.type = type;
+  o.frequency.setValueAtTime(freq, at);
+  o.frequency.exponentialRampToValueAtTime(endFreq, at + length);
+  filter.type = 'lowpass';
+  filter.Q.value = 7;
+  filter.frequency.setValueAtTime(cutoff, at);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(200, cutoff / 5), at + length);
+  g.gain.setValueAtTime(0.0001, actx.currentTime);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(volume, at + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + length);
+  o.connect(filter).connect(g);
+  g.connect(master);
+  g.connect(fx);
+  o.start(at);
+  o.stop(at + length + 0.05);
+}
+
+// a huge hit: sub-bass drop, sharp crack and a metallic ring-out
+function impact(delay, size = 1) {
+  synth(130, 28, 1.4 * size, 0.75 * size, 'sine', delay, 800);
+  synth(65, 32, 1.1 * size, 0.2 * size, 'square', delay, 500);
+  noise(0.12, 0.8 * size, 3500, 900, delay, true);
+  noise(1.3 * size, 0.45 * size, 500, 60, delay, true);
+  for (const f of [587, 887, 1423]) synth(f, f * 0.98, 0.7 * size, 0.05 * size, 'triangle', delay, 6000);
+}
 
 function drone(freqs, type) {
   const gain = actx.createGain();
@@ -1687,17 +1830,23 @@ function tone(freq, length, volume, type = 'sine', endFreq = freq, delay = 0) {
 }
 
 // a burst of filtered noise, for thuds, splashes and whooshes
-function noise(length, volume, freq, endFreq = freq) {
+function noise(length, volume, freq, endFreq = freq, delay = 0, wet = false) {
   if (!actx) return;
   const src = actx.createBufferSource(), filter = actx.createBiquadFilter(), g = actx.createGain();
+  const at = actx.currentTime + delay;
   src.buffer = noiseData;
   filter.type = 'bandpass';
-  filter.frequency.setValueAtTime(freq, actx.currentTime);
-  filter.frequency.exponentialRampToValueAtTime(endFreq, actx.currentTime + length);
-  fade(g, length, volume);
-  src.connect(filter).connect(g).connect(master);
-  src.start(actx.currentTime, Math.random());
-  src.stop(actx.currentTime + length + 0.05);
+  filter.frequency.setValueAtTime(freq, at);
+  filter.frequency.exponentialRampToValueAtTime(endFreq, at + length);
+  g.gain.setValueAtTime(0.0001, actx.currentTime);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(Math.max(volume, 0.0002), at + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + length);
+  src.connect(filter).connect(g);
+  g.connect(master);
+  if (wet) g.connect(fx);
+  src.start(at, Math.random() * 0.5);
+  src.stop(at + length + 0.05);
 }
 
 // Rift ride: rushing wind, deep rumble, a floating choir-like chord and falling sparkles
@@ -1749,6 +1898,16 @@ function rift() {
     g.gain.exponentialRampToValueAtTime(0.22 - i * 0.04, now + at + 0.35);
     g.gain.exponentialRampToValueAtTime(0.0001, now + at + 1.1);
   });
+  synth(60, 1400, 1.2, 0.16, 'sawtooth', 0, 5000);        // power-up sweep
+  synth(61.5, 1420, 1.2, 0.16, 'sawtooth', 0, 5000);
+  for (let i = 0; i < 14; i++) {                           // stuttering data bleeps, speeding up
+    const f = 500 + ((i * 7) % 11) * 170;
+    synth(f, f * 1.5, 0.07, 0.07, 'square', 1.2 * (1 - Math.pow(1 - i / 14, 0.6)));
+  }
+  impact(1.2);                                            // the jump itself
+  synth(2400, 90, 1.6, 0.13, 'sawtooth', 1.25, 7000);     // falling laser sweep
+  for (let i = 0; i < 4; i++) synth(220 * (i + 1), 224 * (i + 1), 2.6, 0.045, 'sawtooth', 2.2 + i * 0.08, 2500);
+  impact(3.6, 0.6);                                       // arrival
   [1975, 1760, 1480, 1319, 1109, 988, 880, 740].forEach( // falling sparkles
     (f, i) => tone(f * 2, 0.5, 0.05, 'sine', f * 2, 0.9 + i * 0.16));
 }
@@ -1758,11 +1917,29 @@ const sfx = {
     noise(0.035, 0.45, 1400 + Math.random() * 500, 500);
     tone(metal ? 880 : 190, metal ? 0.09 : 0.05, metal ? 0.14 : 0.22, 'sine', metal ? 860 : 90);
   },
-  charge() { tone(80, 1.6, 0.25, 'sawtooth', 640); tone(160, 1.6, 0.15, 'sine', 1280); },
+  charge() { // compact, fast-rising power-up
+    synth(90, 900, 1.6, 0.2, 'sawtooth', 0, 6000);
+    synth(135, 1350, 1.6, 0.11, 'square', 0, 4000);
+    for (let i = 0, at = 0; i < 14; i++, at += 0.2 * Math.pow(0.9, i)) synth(1200 + i * 90, 600, 0.05, 0.09, 'square', at);
+  },
+  portalBoom() {
+    impact(0, 0.85);
+    synth(2600, 100, 0.8, 0.16, 'sawtooth', 0, 8000);
+    noise(1.2, 0.5, 4000, 200, 0, true);
+    for (let i = 0; i < 6; i++) synth(1400 + Math.random() * 2000, 700, 0.08, 0.05, 'sine', 0.1 + i * 0.07);
+  },
+  zap() { // hitting the ball
+    impact(0, 0.55);
+    synth(1800, 120, 0.35, 0.22, 'sawtooth', 0, 8000);
+    synth(900, 2600, 0.18, 0.1, 'square', 0.03);
+  },
   boom() {
-    noise(1.8, 0.9, 900, 60);
-    tone(110, 1.6, 0.5, 'sine', 28);
-    [523, 659, 784, 988, 1319].forEach((f, i) => tone(f, 1.8, 0.09, 'sine', f, 0.5 + i * 0.12));
+    impact(0, 1.15);
+    impact(0.22, 0.6);
+    synth(3000, 60, 1.8, 0.2, 'sawtooth', 0, 8000);
+    noise(2.2, 0.55, 5000, 200, 0, true);
+    [262, 392, 523, 659, 988].forEach((f, i) => synth(f, f * 2, 2.2, 0.055, 'sawtooth', 0.3 + i * 0.07, 3500));
+    for (let i = 0; i < 18; i++) synth(1500 + Math.random() * 2500, 800, 0.09, 0.045, 'sine', 0.4 + i * 0.09);
   },
   button() { [523, 659, 784].forEach((f, i) => tone(f, 0.25, 0.2, 'triangle', f, i * 0.09)); },
   gate() { noise(2.4, 0.6, 180, 60); tone(70, 2.4, 0.2, 'sawtooth', 40); },
@@ -1784,9 +1961,15 @@ function updateSound() {
   set(loops.hum, inSpace ? 0 : 0.05);
   set(loops.space, inSpace ? 0.035 : 0);
   const fromBeam = Math.hypot(head.x, head.z - RZ);
-  set(loops.beam, inSpace ? 0 : 0.07 * Math.max(0, 1 - fromBeam / 5));
+  set(loops.beam, inSpace ? 0 : 0.022 * Math.max(0, 1 - fromBeam / 5));
   // the portal shimmers louder as you get closer
-  set(loops.portal, inSpace ? 0.08 * Math.max(0, 1 - head.distanceTo(PORTAL) / 8) : 0);
+  const nearPortal = inSpace ? Math.max(0, 1 - head.distanceTo(PORTAL) / 8) : 0;
+  set(loops.portal, 0.015 * nearPortal);
+  if (nearPortal > 0 && now > nextPing) { // soft echoing futuristic pings
+    const f = [784, 1175, 988, 1319][Math.floor(Math.random() * 4)];
+    synth(f, f * 0.995, 0.3, 0.035 * nearPortal, 'sine');
+    nextPing = now + 0.9;
+  }
   if (inSpace) return;
 
   const fire = Math.max(0, 1 - Math.hypot(head.x - FX, head.z - LZ) / 7); // louder near the fireplace
