@@ -710,6 +710,69 @@ function updateLevel(dt, t) {
   flakeGeo.attributes.position.needsUpdate = true;
 }
 
+// ---------- Automatic glass door around the anti-gravity beam ----------
+const CH_R = 1.45, GAP = 0.42, CH_TOP = H - 0.5, DOOR_TOP = 2.75, DOOR_Z = RZ + CH_R;
+const glassMat = new THREE.MeshStandardMaterial({
+  color: 0x9fe8ff, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0.2,
+  emissive: 0x0a3a55, side: THREE.DoubleSide, depthWrite: false
+});
+const chamber = new THREE.Group();
+chamber.position.set(0, 0, RZ);
+scene.add(chamber);
+function glassWall(start, length, y0, y1) {
+  mesh(new THREE.CylinderGeometry(CH_R, CH_R, y1 - y0, 48, 1, true, start, length), glassMat, 0, (y0 + y1) / 2, 0, chamber);
+}
+glassWall(GAP, Math.PI * 2 - GAP * 2, 0.35, CH_TOP); // all the way round except the doorway
+glassWall(-GAP, GAP * 2, DOOR_TOP, CH_TOP);          // glass above the door
+const doorLight = glow(0xff3a30), frameGlow = glow(0x39e6ff);
+for (const sx of [-1, 1]) { // door frame
+  const x = Math.sin(GAP) * CH_R * sx, z = Math.cos(GAP) * CH_R;
+  box(0.12, DOOR_TOP - 0.3, 0.16, dark, x, (DOOR_TOP + 0.35) / 2, z, chamber);
+  box(0.03, DOOR_TOP - 0.4, 0.03, frameGlow, x * 0.97, (DOOR_TOP + 0.35) / 2, z + 0.1, chamber);
+}
+box(1.4, 0.16, 0.2, dark, 0, DOOR_TOP + 0.05, Math.cos(GAP) * CH_R, chamber);
+box(0.5, 0.06, 0.04, doorLight, 0, DOOR_TOP - 0.12, Math.cos(GAP) * CH_R + 0.12, chamber);
+for (const y of [0.35, CH_TOP]) { // glowing rims
+  const rim = mesh(new THREE.TorusGeometry(CH_R, 0.025, 8, 64), frameGlow, 0, y, 0, chamber);
+  rim.rotation.x = Math.PI / 2;
+}
+const panels = [-1, 1].map(side => {
+  const g = new THREE.Group();
+  g.position.set(side * 0.28, (0.35 + DOOR_TOP) / 2, 0.98 * CH_R);
+  chamber.add(g);
+  mesh(new THREE.BoxGeometry(0.58, DOOR_TOP - 0.35, 0.04), glassMat, 0, 0, 0, g);
+  box(0.58, 0.04, 0.05, frameGlow, 0, (DOOR_TOP - 0.35) / 2, 0, g);
+  box(0.58, 0.04, 0.05, frameGlow, 0, -(DOOR_TOP - 0.35) / 2, 0, g);
+  box(0.04, DOOR_TOP - 0.35, 0.05, dark, side * 0.27, 0, 0, g);
+  return { g, side };
+});
+
+// the wall is a ring of solid posts, with two more filling the doorway while it is shut
+for (let i = 0; i < 24; i++) {
+  const a = i / 24 * Math.PI * 2;
+  if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < GAP + 0.06) continue;
+  obstacles.push([Math.sin(a) * CH_R, RZ + Math.cos(a) * CH_R, 0.22, H]);
+}
+const doorBlocks = [-1, 1].map(side => {
+  const o = [side * 0.3, DOOR_Z - 0.02, 0.34, H];
+  obstacles.push(o);
+  return o;
+});
+let doorAmount = 0, doorOpen = false;
+
+function updateDoor(dt) {
+  camera.getWorldPosition(head);
+  const nearDoor = Math.hypot(head.x, head.z - DOOR_Z) < 3.4 && head.y < 4;
+  const inside = Math.hypot(head.x, head.z - RZ) < CH_R + 0.5;   // never shut with someone in it
+  const want = nearDoor || inside;
+  if (want !== doorOpen) { doorOpen = want; sfx.door(want); }
+  doorAmount = THREE.MathUtils.clamp(doorAmount + (want ? 1 : -1) * dt * 1.8, 0, 1);
+  const ease = doorAmount * doorAmount * (3 - 2 * doorAmount);
+  for (const p of panels) p.g.position.x = p.side * (0.28 + ease * 0.66);
+  doorBlocks.forEach(o => { o[3] = doorAmount > 0.35 ? -10 : H; }); // open means you can walk through
+  doorLight.color.setHex(doorAmount > 0.35 ? 0x35ff70 : 0xff3a30);
+}
+
 // ---------- Walking limits ----------
 const M = 0.3; // keep this far from walls
 const areas = [[-HALF + M, HALF - M, -HALF + M, HALF - M]]; // [minX, maxX, minZ, maxZ]
@@ -1333,6 +1396,7 @@ function spaceMove(move) {
   }
 }
 
+let blast = 0; // lets an explosion throw you faster than the jet pack's normal top speed
 const aimWay = new THREE.Vector3(), sideWay = new THREE.Vector3();
 function thrust(strafe, ahead, rise, dt) { // little jet pack, so you never get stranded
   const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
@@ -1340,7 +1404,7 @@ function thrust(strafe, ahead, rise, dt) { // little jet pack, so you never get 
   sideWay.crossVectors(aimWay, up).normalize();
   velocity.addScaledVector(aimWay, ahead * 3 * dt).addScaledVector(sideWay, strafe * 3 * dt);
   velocity.y += rise * 3 * dt;
-  velocity.clampLength(0, 6);
+  velocity.clampLength(0, 6 + blast);
 }
 
 function warp(toSpace, x, y, z) {
@@ -1472,27 +1536,14 @@ const waves = [0x9ff6ff, 0xff6fd8, 0xffd27a].map(color => {
   return w;
 });
 
-// what it turns into
-const prize = new THREE.Group();
-prize.position.copy(CORE);
-prize.visible = false;
-facility.add(prize);
-const starOutline = new THREE.Shape();
-for (let i = 0; i < 10; i++) {
-  const a = i / 10 * Math.PI * 2 + Math.PI / 2, r = i % 2 ? 1.3 : 3;
-  starOutline[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r);
-}
-const bigStarGeo = new THREE.ExtrudeGeometry(starOutline, { depth: 0.7, bevelSize: 0.2, bevelThickness: 0.25, bevelSegments: 4 });
-bigStarGeo.center();
-const bigStar = mesh(bigStarGeo,
-  std(0xffc933, { metalness: 0.9, roughness: 0.18, emissive: 0x9a6200 }), 0, 0, 0, prize);
-const baubles = [];
-for (let i = 0; i < 30; i++) {
-  baubles.push(mesh(new THREE.SphereGeometry(0.28, 20, 14),
-    std([0xd8202a, 0x1fb45a, 0x2b7bff, 0xe8edf5][i % 4], { metalness: 0.85, roughness: 0.15 }), 0, 0, 0, prize));
-}
-const galaxy = cloud(1400, 0.28, 0xffe3a0);
-galaxy.points.visible = false;
+// the fireball itself
+const fireball = add(new THREE.SphereGeometry(1, 40, 28), new THREE.MeshBasicMaterial({
+  color: 0xff8a2a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false
+}), CORE.x, CORE.y, CORE.z);
+const whiteFlash = add(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({
+  color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false
+}), CORE.x, CORE.y, CORE.z);
+fireball.visible = whiteFlash.visible = false;
 
 let coreState = 'idle', coreTime = 0, boltTimer = 0;
 const coreLamp = facility.children.find(o => o.isPointLight);
@@ -1504,7 +1555,7 @@ function resetCore() {
   coreOrb.r = 3.5;
   sparks.points.visible = true;
   bolts.forEach(b => { b.visible = true; });
-  debris.points.visible = galaxy.points.visible = prize.visible = false;
+  debris.points.visible = fireball.visible = whiteFlash.visible = false;
   waves.forEach(w => { w.visible = false; });
   coreLamp.color.set(0x39e6ff);
 }
@@ -1516,12 +1567,13 @@ function burst() {
   sparks.points.visible = false;
   bolts.forEach(b => { b.visible = false; });
   coreOrb.r = -100; // the ball is gone, so you can fly through
-  debris.points.visible = galaxy.points.visible = prize.visible = true;
+  debris.points.visible = fireball.visible = whiteFlash.visible = true;
   coreLamp.color.set(0xffc25a);
   sfx.boom();
   flash = 0.7;
   camera.getWorldPosition(head);
-  velocity.addScaledVector(sideWay.subVectors(head, CORE).normalize(), 2.5); // shockwave shove
+  velocity.copy(sideWay.subVectors(head, CORE).normalize()).multiplyScalar(9.5); // explosion throws you backwards
+  blast = 5;
   for (const s of controllers) s.source?.gamepad?.hapticActuators?.[0]?.pulse(1, 300);
 }
 
@@ -1531,21 +1583,20 @@ function updateCore(dt) {
   camera.getWorldPosition(head);
   const distance = head.distanceTo(CORE);
 
-  if (coreState === 'idle' && distance < 10) { coreState = 'charge'; coreTime = 0; sfx.charge(); }
-  if (coreState === 'charge' && coreTime > 1.6) burst();
-  if (coreState === 'open' && coreTime > 20 && distance > 24) resetCore(); // it rebuilds once you leave
+  blast = Math.max(0, blast - dt * 3);
+  if (coreState === 'idle' && distance < 12) { coreState = 'charge'; sfx.charge(); }
+  if (coreState === 'charge' && distance > 14) coreState = 'idle';
+  if (coreState === 'charge' && distance < 4.5) burst();          // you went into it
+  if (coreState === 'open' && coreTime > 7 && distance > 12) resetCore(); // it re-forms once you drift away
 
   for (const s of controllers) {
     const touching = !!s.source && s.hand.position.distanceTo(CORE) < 4;
-    if (touching && !s.onCore) {
-      sfx.zap();
-      s.source.gamepad?.hapticActuators?.[0]?.pulse(0.8, 80);
-    }
+    if (touching && !s.onCore && coreState !== 'open') burst(); // slapping it sets it off too
     s.onCore = touching;
   }
 
   if (coreState !== 'open') {
-    const heat = coreState === 'charge' ? Math.min(1, coreTime / 1.6) : 0;
+    const heat = coreState === 'charge' ? THREE.MathUtils.clamp((12 - distance) / 7.5, 0, 1) : 0;
     plasma.uniforms.time.value = t * (1 + heat);
     plasma.uniforms.heat.value = heat;
     for (let i = 0; i < 900; i++) { // sparks orbiting in tilted paths, pulled in while charging
@@ -1590,19 +1641,15 @@ function updateCore(dt) {
     w.material.opacity = Math.max(0, 0.5 * (1 - age / 2));
   });
 
-  const grow = Math.min(1, coreTime / 1.5);
-  const pop = 1 - Math.pow(1 - grow, 3) + Math.sin(grow * Math.PI) * 0.35; // overshoot, then settle
-  prize.scale.setScalar(Math.max(0.01, pop));
-  bigStar.rotation.y = t * 0.6;
-  baubles.forEach((b, i) => {
-    const ring = i % 3, a = t * (0.5 + ring * 0.2) + i / 30 * Math.PI * 2 * 3, r = 4.5 + ring * 1.3;
-    b.position.set(Math.cos(a) * r, Math.sin(a + ring * 2) * r * (ring - 1) * 0.5, Math.sin(a) * r);
-  });
-  for (let i = 0; i < 1400; i++) { // swirling golden galaxy
-    const arm = i % 4, f = (i % 350) / 350, a = arm * Math.PI / 2 + f * 5 + t * 0.35, r = 3.5 + f * 9;
-    galaxy.at.set([Math.cos(a) * r * grow, Math.sin(i * 12.9) * (1 - f) * 0.9, Math.sin(a) * r * grow], i * 3);
-  }
-  galaxy.attr.needsUpdate = true;
+  const f = Math.min(1, coreTime / 1.1), ease = 1 - Math.pow(1 - f, 3);
+  fireball.visible = coreTime < 1.4;
+  fireball.scale.setScalar(0.5 + ease * 10);
+  fireball.material.opacity = Math.max(0, 0.9 * (1 - coreTime / 1.4));
+  fireball.material.color.setHex(coreTime < 0.35 ? 0xffd27a : 0xff5a1a);
+  whiteFlash.visible = coreTime < 0.3;
+  whiteFlash.scale.setScalar(3 + coreTime * 30);
+  whiteFlash.material.opacity = Math.max(0, 1 - coreTime / 0.3);
+  coreLamp.intensity = Math.max(60, 600 * (1 - coreTime / 1.5));
 }
 
 // --- small portals that explode when you fly through ---
@@ -1699,6 +1746,7 @@ function updateWorld(dt, t) {
   if (inSpace) updateSpace(dt);
   else {
     updateLevel(dt, t);
+    updateDoor(dt);
     camera.getWorldPosition(head);
     if (inBeam(head) && rig.position.y > LIFT_TOP - 0.3) travel(enterSpace); // out of the top of the beam
   }
@@ -1927,6 +1975,11 @@ const sfx = {
     synth(2600, 100, 0.8, 0.16, 'sawtooth', 0, 8000);
     noise(1.2, 0.5, 4000, 200, 0, true);
     for (let i = 0; i < 6; i++) synth(1400 + Math.random() * 2000, 700, 0.08, 0.05, 'sine', 0.1 + i * 0.07);
+  },
+  door(open) { // hydraulic hiss and a rising or falling chime
+    noise(0.55, 0.22, 4200, 900, 0, true);
+    synth(open ? 330 : 660, open ? 660 : 330, 0.35, 0.07, 'triangle');
+    synth(open ? 495 : 990, open ? 990 : 495, 0.35, 0.05, 'sine', 0.06);
   },
   zap() { // hitting the ball
     impact(0, 0.55);
