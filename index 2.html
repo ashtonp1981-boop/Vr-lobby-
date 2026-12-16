@@ -162,6 +162,7 @@ box(inner * 2, H, T, wallMat, 0, H / 2, backZ);
 // ---------- Side chambers ----------
 const ROOM_W = 5, ROOM_D = 5, roomZ = -HALF - T - ROOM_D / 2;
 for (const s of [-1, 1]) {
+  if (s > 0) continue; // the right-hand doorway now leads to the Great Hall
   const x = s * DOOR_X;
   box(ROOM_W, 0.2, ROOM_D + T, floorMat, x, -0.1, roomZ + T / 2);
   box(ROOM_W, 0.2, ROOM_D, ceilMat, x, 3.6, roomZ);
@@ -773,15 +774,363 @@ function updateDoor(dt) {
   doorLight.color.setHex(doorAmount > 0.35 ? 0x35ff70 : 0xff3a30);
 }
 
+// ---------- Vault door and the Great Christmas Hall ----------
+const VX = DOOR_X, VZ = -HALF - T / 2;
+const HX0 = 1.5, HX1 = 21.5, HZ0 = -44.6, HZ1 = -HALF - T, HH = 10;
+const HXC = (HX0 + HX1) / 2, HZC = (HZ0 + HZ1) / 2, HW = HX1 - HX0, HD = HZ1 - HZ0;
+const inHall = p => p.x > HX0 && p.x < HX1 && p.z < HZ1 && p.z > HZ0;
+const hRnd = (() => { let seed = 20261216; return () => (seed = seed * 16807 % 2147483647) / 2147483647; })();
+
+// --- materials ---
+const hallWallMat = std(0xffffff, { roughness: 0.85, map: canvasTexture(512, (g, n) => {
+  g.fillStyle = '#e8dec6'; g.fillRect(0, 0, n, n);
+  g.strokeStyle = 'rgba(150,35,40,0.18)'; g.lineWidth = 2;
+  for (let y = 0; y < n * 0.7; y += 64) for (let x = 0; x < n; x += 64) {
+    g.beginPath(); g.moveTo(x + 32, y + 6); g.lineTo(x + 58, y + 32); g.lineTo(x + 32, y + 58); g.lineTo(x + 6, y + 32); g.closePath(); g.stroke();
+  }
+  const wy = n * 0.72;
+  g.fillStyle = '#1b4a30'; g.fillRect(0, wy, n, n - wy);
+  g.strokeStyle = '#d4a63f'; g.lineWidth = 4;
+  for (let x = 0; x < n; x += 128) g.strokeRect(x + 12, wy + 22, 104, n - wy - 44);
+  g.fillStyle = '#c99a3b'; g.fillRect(0, wy - 7, n, 12);
+}, 7, 1) });
+const hallFloorMat = std(0xffffff, { roughness: 0.42, metalness: 0.05, map: canvasTexture(512, (g, n) => {
+  g.fillStyle = '#120a05'; g.fillRect(0, 0, n, n);
+  for (let r = 0; r < 8; r++) for (let x = -128; x < n; x += 256) {
+    g.fillStyle = `hsl(${22 + Math.random() * 6},${48 + Math.random() * 10}%,${20 + Math.random() * 9}%)`;
+    g.fillRect(x + (r % 2) * 128 + 2, r * 64 + 2, 252, 60);
+  }
+  for (let i = 0; i < 700; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.25})`; g.fillRect(Math.random() * n, Math.random() * n, 30 + Math.random() * 90, 1); }
+}, 10, 17) });
+const hallBeam = std(0x2e2018, { roughness: 0.7 });
+const hallBrick = std(0xffffff, { roughness: 0.95, map: canvasTexture(256, (g, n) => {
+  g.fillStyle = '#b9a999'; g.fillRect(0, 0, n, n);
+  for (let r = 0; r < 8; r++) for (let x = r % 2 ? -32 : 0; x < n; x += 64) {
+    g.fillStyle = `hsl(${8 + Math.random() * 8},48%,${24 + Math.random() * 12}%)`; g.fillRect(x + 2, r * 32 + 2, 60, 28);
+  }
+}, 2, 2) });
+const hallStripe = std(0xffffff, { roughness: 0.4, map: canvasTexture(128, (g, n) => {
+  g.fillStyle = '#fff'; g.fillRect(0, 0, n, n); g.strokeStyle = '#c81e28'; g.lineWidth = 30;
+  for (const o of [-n, 0, n]) { g.beginPath(); g.moveTo(o, n); g.lineTo(o + n, 0); g.stroke(); }
+}, 3, 9) });
+
+// --- shell ---
+box(T, HH, HD, hallWallMat, HX0 - T / 2, HH / 2, HZC);
+box(T, HH, HD, hallWallMat, HX1 + T / 2, HH / 2, HZC);
+box(HW + 2 * T, HH, T, hallWallMat, HXC, HH / 2, HZ0 - T / 2);
+box(HX1 + T - HALF, HH, T, hallWallMat, (HALF + HX1 + T) / 2, HH / 2, VZ);
+box(HW + 2 * T, 0.2, HD, hallFloorMat, HXC, -0.1, HZC);
+box(HW + 2 * T, 0.3, HD + T, std(0x24180f), HXC, HH + 0.15, HZC);
+box(3.3 - HX0, HH, 0.06, hallWallMat, (HX0 + 3.3) / 2, HH / 2, HZ1 - 0.03);        // dress the lobby's back wall on the hall side
+box(HALF - 5.7, HH, 0.06, hallWallMat, (5.7 + HALF) / 2, HH / 2, HZ1 - 0.03);
+box(5.7 - 3.3, HH - DOOR_H, 0.06, hallWallMat, VX, (HH + DOOR_H) / 2, HZ1 - 0.03);
+for (const z of [-12, -18, -24, -30, -36, -42]) box(HW, 0.4, 0.5, hallBeam, HXC, HH - 0.2, z);
+
+// --- the vault door ---
+const vaultTex = canvasTexture(1024, (g, n) => {
+  const gr = g.createLinearGradient(0, 0, 0, n);
+  gr.addColorStop(0, '#6e757d'); gr.addColorStop(0.5, '#515961'); gr.addColorStop(1, '#3d434a');
+  g.fillStyle = gr; g.fillRect(0, 0, n, n);
+  for (let i = 0; i < 3000; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.05})`; g.fillRect(Math.random() * n, Math.random() * n, 40 + Math.random() * 120, 1); }
+  g.strokeStyle = '#1b1e22'; g.lineWidth = 10;
+  for (const y of [0.22, 0.46, 0.7]) { g.beginPath(); g.moveTo(0, n * y); g.lineTo(n, n * y); g.stroke(); }
+  g.lineWidth = 16; g.beginPath(); g.moveTo(n / 2, 0); g.lineTo(n / 2, n); g.stroke();
+  for (const y of [0.04, 0.22, 0.46, 0.7, 0.96]) for (let x = 40; x < n; x += 76) {
+    g.fillStyle = '#23272c'; g.beginPath(); g.arc(x, n * y + 22, 9, 0, 7); g.fill();
+    g.fillStyle = '#9aa3ad'; g.beginPath(); g.arc(x - 2, n * y + 20, 5, 0, 7); g.fill();
+  }
+  g.save(); g.beginPath(); g.rect(0, n * 0.8, n, n * 0.1); g.clip();
+  g.fillStyle = '#e3b414'; g.fillRect(0, n * 0.8, n, n * 0.1); g.strokeStyle = '#111'; g.lineWidth = 34;
+  for (let x = -200; x < n + 200; x += 80) { g.beginPath(); g.moveTo(x, n * 0.9); g.lineTo(x + 100, n * 0.8); g.stroke(); }
+  g.restore();
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#e9edf2'; g.font = 'bold 118px monospace'; g.fillText('CONTAINMENT', n / 2, n * 0.32);
+  g.fillStyle = '#ffd23b'; g.font = 'bold 70px monospace'; g.fillText('BLOCK 01', n / 2, n * 0.395);
+  g.fillStyle = '#d6dbe1'; g.font = 'bold 40px monospace'; g.fillText('AUTHORISED PERSONNEL ONLY', n / 2, n * 0.55);
+  g.fillStyle = '#16181b'; g.fillRect(n / 2 - 70, n * 0.58, 140, 110);
+  g.fillStyle = '#ff3a30'; for (const dy of [14, 46, 78]) g.fillRect(n / 2 - 50, n * 0.58 + dy, 100, 16);
+});
+const vaultTexL = vaultTex, vaultTexR = vaultTex.clone();
+vaultTexL.repeat.set(0.5, 1);
+vaultTexR.repeat.set(0.5, 1);
+vaultTexR.offset.set(0.5, 0);
+vaultTexR.needsUpdate = true;
+const vaultMat = tex => new THREE.MeshStandardMaterial({ map: tex, metalness: 0.65, roughness: 0.5 });
+const vaultCore = std(0x2a2e33, { metalness: 0.7, roughness: 0.5 });
+const vaultLight = glow(0xff3a30), vaultBeacon = glow(0xffb020);
+const vaultLeaves = [-1, 1].map(side => {
+  const g = new THREE.Group();
+  g.position.set(VX + side * 0.6, DOOR_H / 2, VZ);
+  scene.add(g);
+  mesh(new THREE.BoxGeometry(1.2, DOOR_H, 0.26), vaultCore, 0, 0, 0, g);
+  const front = mesh(new THREE.PlaneGeometry(1.2, DOOR_H), vaultMat(side < 0 ? vaultTexL : vaultTexR), 0, 0, 0.132, g);
+  const back = mesh(new THREE.PlaneGeometry(1.2, DOOR_H), vaultMat(side < 0 ? vaultTexR : vaultTexL), 0, 0, -0.132, g);
+  back.rotation.y = Math.PI;
+  box(0.1, DOOR_H, 0.34, steel, -side * 0.58, 0, 0, g);       // heavy inner edge
+  for (const y of [-0.8, 0, 0.8]) box(0.08, 0.34, 0.1, vaultLight, -side * 0.62, y, 0.2, g);
+  return { g, side };
+});
+for (const side of [-1, 1]) box(0.3, DOOR_H + 0.4, 0.5, vaultCore, VX + side * (DOOR_W / 2 + 0.1), DOOR_H / 2 + 0.2, VZ);
+box(DOOR_W + 0.9, 0.5, 0.5, vaultCore, VX, DOOR_H + 0.25, VZ);
+mesh(new THREE.SphereGeometry(0.14, 16, 12), vaultBeacon, VX, DOOR_H + 0.66, VZ + 0.28).scale.y = 1.3;
+for (const side of [-1, 1]) box(0.08, 0.5, 0.06, vaultLight, VX + side * (DOOR_W / 2 + 0.1), 1.6, VZ + 0.28);
+
+// ---- vault door logic ----
+const vault = { amount: 0, open: false };
+const vaultBlocks = [-1, 1].map(side => {
+  const o = [VX + side * 0.5, VZ, 0.65, H]; // solid while the door is shut
+  obstacles.push(o);
+  return o;
+});
+function updateVault(dt, t) {
+  camera.getWorldPosition(head);
+  const want = Math.hypot(head.x - VX, head.z - VZ) < 4.4;
+  if (want !== vault.open) { vault.open = want; sfx.vault(want); }
+  vault.amount = THREE.MathUtils.clamp(vault.amount + (want ? 1 : -1) * dt / 2.4, 0, 1);
+  const e = vault.amount * vault.amount * (3 - 2 * vault.amount);
+  for (const l of vaultLeaves) l.g.position.x = VX + l.side * (0.6 + e * 1.15);
+  for (const o of vaultBlocks) o[3] = vault.amount > 0.55 ? -10 : H;
+  const moving = vault.amount > 0.02 && vault.amount < 0.98;
+  vaultLight.color.setHex(vault.amount > 0.95 ? 0x35ff70 : moving ? 0xffb020 : 0xff3a30);
+  vaultBeacon.color.setHex(0xffb020).multiplyScalar(moving ? 0.5 + 0.5 * Math.sin(t * 14) : 0.12);
+}
+// ---- end vault door logic ----
+
+// --- ornament collections: built once at the end as a few instanced meshes ---
+const hBaubles = [], hBulbs = [], hLeaves = [];
+function hSwag(a, b, sag, leafy) {
+  const n = Math.max(2, Math.round(a.distanceTo(b) / (leafy ? 0.13 : 0.32)));
+  for (let i = 0; i <= n; i++) {
+    const f = i / n, p = new THREE.Vector3().lerpVectors(a, b, f);
+    p.y -= Math.sin(f * Math.PI) * sag;
+    if (leafy) { hLeaves.push(p); if (i % 3 === 0) hBulbs.push([p.x, p.y - 0.1, p.z, 0.04]); }
+    else hBulbs.push([p.x, p.y, p.z, 0.045]);
+  }
+}
+function hallTree(x, z, k) {
+  cyl(0.14 * k, 0.5 * k, wood, x, 0.25 * k, z);
+  [[0.95, 0.9, 0.8], [0.75, 0.85, 1.3], [0.55, 0.75, 1.78], [0.36, 0.65, 2.2]].forEach(([r, h, y], t) => {
+    mesh(new THREE.ConeGeometry(r * k, h * k, 24), green, x, y * k, z);
+    const n = Math.round(10 * k);
+    for (let i = 0; i < n; i++) {
+      const a = i / n * Math.PI * 2 + t * 0.7, f = 0.15 + ((i * 7) % 10) / 14, rad = r * k * (1 - f) + 0.04 * k;
+      const spot = [x + Math.cos(a) * rad, (y - h / 2) * k + f * h * k, z + Math.sin(a) * rad];
+      if (i % 3) hBulbs.push([...spot, 0.03 * k]); else hBaubles.push([...spot, 0.06 * k]);
+    }
+  });
+  mesh(new THREE.OctahedronGeometry(0.2 * k), glow(0xffd24a), x, 2.65 * k, z).scale.z = 0.45;
+  halo(0xffc850, 1.4 * k, x, 2.65 * k, z, 0.6);
+  obstacles.push([x, z, 0.9 * k, 2.5 * k]);
+}
+function hallWreath(x, y, z, ry, k) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z); g.rotation.y = ry; g.scale.setScalar(k);
+  scene.add(g);
+  mesh(new THREE.TorusGeometry(0.34, 0.11, 10, 28), green, 0, 0, 0.1, g);
+  mesh(new THREE.TorusGeometry(0.36, 0.02, 6, 28), gold, 0, 0, 0.2, g);
+  for (const sgn of [-1, 1]) box(0.24, 0.12, 0.06, red, sgn * 0.13, -0.34, 0.22, g).rotation.z = sgn * 0.35;
+  mesh(new THREE.SphereGeometry(0.06, 12, 8), gold, 0, -0.34, 0.24, g);
+}
+
+// --- trees: one giant, eight along the walls ---
+const TZ = -31;
+hallTree(HXC, TZ, 3.4);
+for (const z of [-16, -24, -32, -40]) { hallTree(HX0 + 2.1, z, 1.6); }
+for (const z of [-14, -22, -30, -38]) { hallTree(HX1 - 2.1, z, 1.6); }
+
+// --- candy-striped columns ---
+for (const [x, z] of [[7, -17], [16, -17], [7, -26], [16, -26], [7, -38], [16, -38]]) {
+  cyl(0.55, HH, hallStripe, x, HH / 2, z);
+  for (const y of [0.12, HH - 0.12]) cyl(0.7, 0.24, gold, x, y, z);
+  obstacles.push([x, z, 0.65, HH]);
+}
+
+// --- rugs ---
+const rugA = mesh(new THREE.CircleGeometry(6.4, 72), std(0x8c1f28, { roughness: 1 }), HXC, 0.012, TZ);
+rugA.rotation.x = -Math.PI / 2;
+const rugB = mesh(new THREE.RingGeometry(5.5, 5.85, 72), std(0xd9b24a, { roughness: 0.8 }), HXC, 0.015, TZ);
+rugB.rotation.x = -Math.PI / 2;
+const rugC = mesh(new THREE.RingGeometry(4.6, 4.8, 72), std(0x1f6f3f, { roughness: 1 }), HXC, 0.015, TZ);
+rugC.rotation.x = -Math.PI / 2;
+{ // runner from the door to the big rug
+  const dx = HXC - VX, dz = (TZ + 6) - (HZ1 - 0.6), len = Math.hypot(dx, dz);
+  const runner = new THREE.Group();
+  runner.position.set((VX + HXC) / 2, 0.011, (HZ1 - 0.6 + TZ + 6) / 2);
+  runner.rotation.y = Math.atan2(dx, dz);
+  scene.add(runner);
+  const rug = mesh(new THREE.PlaneGeometry(1.8, len), std(0x8c1f28, { roughness: 1 }), 0, 0, 0, runner);
+  rug.rotation.x = -Math.PI / 2;
+  const trim = mesh(new THREE.PlaneGeometry(2.05, len), std(0xd9b24a, { roughness: 0.8 }), 0, -0.004, 0, runner);
+  trim.rotation.x = -Math.PI / 2;
+}
+
+// --- presents ---
+const GN = 46;
+const ribbonMat = std(0xffffff, { metalness: 0.5, roughness: 0.35 });
+const giftBody = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.75, 1), std(0xffffff, { roughness: 0.4 }), GN);
+const giftRibA = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.77, 1.03), ribbonMat, GN);
+const giftRibB = new THREE.InstancedMesh(new THREE.BoxGeometry(1.03, 0.77, 0.16), ribbonMat, GN);
+const giftBow = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.14, 1), ribbonMat, GN);
+scene.add(giftBody, giftRibA, giftRibB, giftBow);
+{
+  const hd = new THREE.Object3D(), hm = new THREE.Matrix4(), gm = new THREE.Matrix4(), tint = new THREE.Color();
+  const wraps = [0xc81e28, 0x1f6f3f, 0x234a9a, 0xe9e2d0, 0x7a2e8a, 0xd8731f], ribbons = [0xf2bd3a, 0xf4f0e6, 0xc9d3e6];
+  const put = (m, i, ly, sc) => {
+    hd.position.set(0, ly, 0); hd.rotation.set(0, 0, 0); hd.scale.setScalar(sc); hd.updateMatrix();
+    hm.multiplyMatrices(gm, hd.matrix); m.setMatrixAt(i, hm);
+  };
+  for (let i = 0; i < GN; i++) {
+    const a = hRnd() * Math.PI * 2, r = 3.9 + hRnd() * 1.9, size = 0.3 + hRnd() * 0.65;
+    const x = HXC + Math.cos(a) * r, z = TZ + Math.sin(a) * r;
+    hd.position.set(x, 0, z); hd.rotation.set(0, hRnd() * 6, 0); hd.scale.set(1, 1, 1); hd.updateMatrix(); gm.copy(hd.matrix);
+    put(giftBody, i, 0.375 * size, size); put(giftRibA, i, 0.375 * size, size); put(giftRibB, i, 0.375 * size, size); put(giftBow, i, 0.8 * size, size);
+    giftBody.setColorAt(i, tint.setHex(wraps[i % wraps.length]));
+    const rb = tint.setHex(ribbons[(i >> 1) % ribbons.length]);
+    giftRibA.setColorAt(i, rb); giftRibB.setColorAt(i, rb); giftBow.setColorAt(i, rb);
+    if (size > 0.5) obstacles.push([x, z, size * 0.72, size * 0.75]);
+  }
+}
+
+// --- windows onto a snowy night ---
+const winMat = new THREE.MeshBasicMaterial({ toneMapped: false, map: canvasTexture(256, (g, n) => {
+  const gr = g.createLinearGradient(0, 0, 0, n); gr.addColorStop(0, '#071538'); gr.addColorStop(1, '#35508a');
+  g.fillStyle = gr; g.fillRect(0, 0, n, n);
+  for (let i = 0; i < 80; i++) { g.fillStyle = `rgba(255,255,255,${0.35 + Math.random() * 0.65})`; g.beginPath(); g.arc(Math.random() * n, Math.random() * n, 1 + Math.random() * 2.2, 0, 7); g.fill(); }
+}) });
+const winGlow = glow(0x8fb8ff);
+for (const z of [-18, -26, -34, -42]) {
+  mesh(new THREE.PlaneGeometry(3.2, 5), winMat, HX1 - 0.04, 4, z).rotation.y = -Math.PI / 2;
+  for (const dz of [-1.65, 1.65]) box(0.16, 5.2, 0.14, hallBeam, HX1 - 0.08, 4, z + dz);
+  for (const y of [1.45, 6.55]) box(0.16, 0.14, 3.5, hallBeam, HX1 - 0.08, y, z);
+  box(0.08, 5, 0.06, hallBeam, HX1 - 0.07, 4, z);
+  box(0.08, 0.06, 3.2, hallBeam, HX1 - 0.07, 4, z);
+  box(0.3, 0.1, 3.7, gold, HX1 - 0.2, 1.35, z);
+  box(0.03, 4.8, 0.03, winGlow, HX1 - 0.12, 4, z + 1.62);
+}
+
+// --- grand fireplace on the far wall ---
+const fp = new THREE.Group();
+fp.position.set(HXC, 0, HZ0);
+scene.add(fp);
+for (const sgn of [-1, 1]) box(1.7, 3.2, 0.9, hallBrick, sgn * 2.15, 1.6, 0.45, fp);
+box(6, 0.7, 0.9, hallBrick, 0, 2.85, 0.45, fp);
+box(4.2, HH - 3.2, 0.6, hallBrick, 0, (HH + 3.2) / 2, 0.3, fp);
+box(6.7, 0.18, 1.2, wood, 0, 3.3, 0.6, fp);
+box(7.2, 0.1, 2.4, std(0x55504c), 0, 0.05, 1.2, fp);
+box(2.6, 2.5, 0.06, std(0x0c0503), 0, 1.25, 0.05, fp);
+for (const [y, rz] of [[0.2, 0.15], [0.22, -0.12], [0.45, 0]]) {
+  mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.0, 10), std(0x3b1f0f, { emissive: 0x501500, emissiveIntensity: 0.7 }), 0, y, 0.55, fp).rotation.set(0, 0, Math.PI / 2 + rz);
+}
+const hallFlames = [];
+for (let i = 0; i < 11; i++) {
+  const geo = new THREE.ConeGeometry(0.2 - (i % 3) * 0.04, 1.2 - (i % 3) * 0.25, 8);
+  geo.translate(0, (1.2 - (i % 3) * 0.25) / 2, 0);
+  hallFlames.push(mesh(geo, new THREE.MeshBasicMaterial({
+    color: [0xff4a10, 0xff9a20, 0xffd860][i % 3], transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+  }), -0.9 + i * 0.18, 0.35, 0.5 + (i % 2) * 0.12, fp));
+}
+halo(0xff7a20, 5, HXC, 1.3, HZ0 + 0.9, 0.45);
+const hallHearth = new THREE.PointLight(0xff8a3a, 40, 28, 2);
+hallHearth.position.set(HXC, 2.2, HZ0 + 3);
+scene.add(hallHearth);
+for (let i = 0; i < 7; i++) { // stockings
+  const sx = -2.8 + i * 0.93, col = i % 2 ? green : red;
+  box(0.24, 0.62, 0.1, col, sx, 3.0, 1.18, fp);
+  box(0.3, 0.14, 0.14, white, sx, 3.28, 1.18, fp);
+}
+hallWreath(HXC, 5.1, HZ0 + 0.65, 0, 2.2);
+const signMat = new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, map: canvasTexture(512, (g, n) => {
+  g.translate(n / 2, n / 2); g.scale(1, 4);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 48px Georgia, serif';
+  g.shadowColor = '#ffb020'; g.shadowBlur = 18; g.fillStyle = '#ffe08a'; g.fillText('MERRY CHRISTMAS', 0, 0);
+}) });
+mesh(new THREE.PlaneGeometry(8, 2), signMat, HXC, 7.6, HZ0 + 0.64);
+obstacles.push([HXC - 2.15, HZ0 + 0.5, 1.0, 3.2], [HXC + 2.15, HZ0 + 0.5, 1.0, 3.2]);
+
+// --- wreaths ---
+for (const z of [-20, -28, -36]) hallWreath(HX0 + 0.04, 4.6, z, Math.PI / 2, 1.8);
+for (const sgn of [-1, 1]) hallWreath(HXC + sgn * 6.8, 4.6, HZ0 + 0.04, 0, 1.8);
+
+// --- garlands, light strings and hanging baubles ---
+const hv = (x, y, z) => new THREE.Vector3(x, y, z);
+for (const z of [-12, -18, -24, -30, -36, -42]) {
+  for (let k = 0; k < 4; k++) hSwag(hv(HX0 + k * 5, HH - 0.5, z), hv(HX0 + (k + 1) * 5, HH - 0.5, z), 0.55, false);
+}
+const hWallTop = HH - 0.9;
+for (let k = 0; k < 8; k++) {
+  const za = HZ1 - 0.2 - k * (HD - 0.4) / 8, zb = HZ1 - 0.2 - (k + 1) * (HD - 0.4) / 8;
+  hSwag(hv(HX0 + 0.15, hWallTop, za), hv(HX0 + 0.15, hWallTop, zb), 0.8, true);
+  hSwag(hv(HX1 - 0.15, hWallTop, za), hv(HX1 - 0.15, hWallTop, zb), 0.8, true);
+}
+for (let k = 0; k < 4; k++) hSwag(hv(HX0 + k * 5, hWallTop, HZ0 + 0.15), hv(HX0 + (k + 1) * 5, hWallTop, HZ0 + 0.15), 0.8, true);
+
+const HB = 64;
+const hangBall = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 12), std(0xffffff, { metalness: 0.85, roughness: 0.18 }), HB);
+const hangString = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.01, 0.01, 1, 4), std(0xd9b24a, { metalness: 0.6 }), HB);
+scene.add(hangBall, hangString);
+{
+  const hd = new THREE.Object3D(), tint = new THREE.Color(), pal = [0xc81e28, 0xf2bd3a, 0xc9d3e6, 0x2b7bff, 0x1fb45a, 0xff5be0];
+  for (let i = 0; i < HB; i++) {
+    let x, z;
+    do { x = HX0 + 1 + hRnd() * (HW - 2); z = HZ0 + 2 + hRnd() * (HD - 4); } while (Math.hypot(x - HXC, z - TZ) < 3.2);
+    const drop = 1 + hRnd() * 2.6, r = 0.18 + hRnd() * 0.22;
+    hd.rotation.set(0, 0, 0);
+    hd.position.set(x, HH - drop, z); hd.scale.setScalar(r); hd.updateMatrix(); hangBall.setMatrixAt(i, hd.matrix);
+    hd.position.set(x, HH - drop / 2, z); hd.scale.set(1, drop, 1); hd.updateMatrix(); hangString.setMatrixAt(i, hd.matrix);
+    hangBall.setColorAt(i, tint.setHex(pal[i % pal.length]));
+  }
+}
+
+// build the ornaments from everything collected above
+const hallBauble = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), std(0xffffff, { metalness: 0.85, roughness: 0.2 }), hBaubles.length);
+const hallBulb = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ toneMapped: false }), hBulbs.length);
+const hallLeaf = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.1, 0), green, hLeaves.length);
+scene.add(hallBauble, hallBulb, hallLeaf);
+const hallPal = [0xff4040, 0xffd23b, 0x3bff77, 0x3bb4ff, 0xff5be0].map(c => new THREE.Color(c));
+const baublePal = [0xd8202a, 0xf2bd3a, 0xc9d4e0, 0x2255cc].map(c => new THREE.Color(c));
+const hallC = new THREE.Color();
+{
+  const hd = new THREE.Object3D();
+  hBaubles.forEach(([x, y, z, sc], i) => { hd.position.set(x, y, z); hd.scale.setScalar(sc); hd.updateMatrix(); hallBauble.setMatrixAt(i, hd.matrix); hallBauble.setColorAt(i, baublePal[i % 4]); });
+  hBulbs.forEach(([x, y, z, sc], i) => { hd.position.set(x, y, z); hd.scale.setScalar(sc); hd.updateMatrix(); hallBulb.setMatrixAt(i, hd.matrix); hallBulb.setColorAt(i, hallPal[i % 5]); });
+  hLeaves.forEach((p, i) => { hd.position.copy(p); hd.rotation.set(i, i * 2, i * 3); hd.scale.setScalar(0.8 + (i % 5) * 0.12); hd.updateMatrix(); hallLeaf.setMatrixAt(i, hd.matrix); });
+}
+
+// --- lights for the hall ---
+for (const [x, z] of [[6, -18], [17, -26]]) {
+  const l = new THREE.PointLight(0xffd9a8, 55, 38, 2);
+  l.position.set(x, 8.2, z);
+  scene.add(l);
+}
+
+let hallTwinkle = 0;
+function updateHall(dt, t) {
+  updateVault(dt, t);
+  if (!inHall(head) && Math.hypot(head.x - VX, head.z - VZ) > 22) return; // nothing to animate far away
+  for (const [i, f] of hallFlames.entries()) {
+    f.scale.y = 0.8 + 0.3 * Math.sin(t * 9 + i * 2.1) + 0.12 * Math.sin(t * 17 + i);
+    f.rotation.z = Math.sin(t * 5 + i) * 0.1;
+  }
+  hallHearth.intensity = 40 + Math.sin(t * 11) * 3 + Math.sin(t * 23) * 2;
+  if (t - hallTwinkle > 0.08) { // the lights shimmer
+    hallTwinkle = t;
+    for (let i = 0; i < hBulbs.length; i++) hallBulb.setColorAt(i, hallC.copy(hallPal[i % 5]).multiplyScalar(0.55 + 0.45 * Math.sin(t * 3 + i * 0.7)));
+    hallBulb.instanceColor.needsUpdate = true;
+  }
+}
+
 // ---------- Walking limits ----------
 const M = 0.3; // keep this far from walls
 const areas = [[-HALF + M, HALF - M, -HALF + M, HALF - M]]; // [minX, maxX, minZ, maxZ]
 for (const s of [-1, 1]) {
   const x = s * DOOR_X;
   areas.push([x - DOOR_W / 2 + M, x + DOOR_W / 2 - M, -HALF - T - M - 0.1, -HALF + M + 0.1]);
-  areas.push([x - ROOM_W / 2 + M, x + ROOM_W / 2 - M, -HALF - T - ROOM_D + M, -HALF - T - M]);
-  obstacles.push([x, roomZ - 1.4, 0.85, 2.8]);
+  if (s < 0) {
+    areas.push([x - ROOM_W / 2 + M, x + ROOM_W / 2 - M, -HALF - T - ROOM_D + M, -HALF - T - M]);
+    obstacles.push([x, roomZ - 1.4, 0.85, 2.8]);
+  }
 }
+areas.push([HX0 + M, HX1 - M, HZ0 + M, HZ1 - M]); // the Great Hall
 areas.push([-HALF - T - M - 0.1, -HALF + M + 0.1, LZ - DW / 2 + M, LZ + DW / 2 - M]);
 areas.push([LX - LW / 2 + M, -HALF - T - M, LZ - LW / 2 + M, LZ + LW / 2 - M]);
 
@@ -931,7 +1280,7 @@ const HAND_R = 0.08;  // size of the hand
 const JUMP = 1.15;    // extra push when you let go
 const walls = [];
 scene.updateMatrixWorld(true);
-scene.traverse(o => { if (o.isMesh && (o.material === wallMat || o.material === timber || o.material === deck || o.material === ice)) walls.push(new THREE.Box3().setFromObject(o)); });
+scene.traverse(o => { if (o.isMesh && (o.material === wallMat || o.material === timber || o.material === deck || o.material === ice || o.material === hallWallMat)) walls.push(new THREE.Box3().setFromObject(o)); });
 
 // Distance from a point to the nearest solid thing, and which way is out
 const near = new THREE.Vector3(), out = new THREE.Vector3(), best = new THREE.Vector3();
@@ -1090,6 +1439,7 @@ function moveBody(move) {
   const floor = ground(head.x, head.z);
   let ceiling = Math.abs(head.x) < HALF && Math.abs(head.z) < HALF ? H - 1.8 : 0.9;
   if (head.z > HALF + T) ceiling = 4; // open sky in level 2
+  if (inHall(head)) ceiling = HH - 1.8;
   for (const q of platforms) { // don't jump up through the balcony
     if (inside(q, head.x, head.z) && rig.position.y < q.y1 - 0.45) ceiling = Math.min(ceiling, q.y0 - 1.3);
   }
@@ -1747,6 +2097,7 @@ function updateWorld(dt, t) {
   else {
     updateLevel(dt, t);
     updateDoor(dt);
+    updateHall(dt, t);
     camera.getWorldPosition(head);
     if (inBeam(head) && rig.position.y > LIFT_TOP - 0.3) travel(enterSpace); // out of the top of the beam
   }
@@ -1981,6 +2332,14 @@ const sfx = {
     synth(open ? 330 : 660, open ? 660 : 330, 0.35, 0.07, 'triangle');
     synth(open ? 495 : 990, open ? 990 : 495, 0.35, 0.05, 'sine', 0.06);
   },
+  vault(open) { // heavy: servo whine, deep grinding rumble, then a clunk
+    noise(0.5, 0.3, 5000, 1500, 0, true);
+    noise(2.3, 0.4, 260, 70, 0.1, true);
+    synth(48, 36, 2.4, 0.3, 'sawtooth', 0.1, 420);
+    synth(240, open ? 760 : 300, 2.0, 0.05, 'sawtooth', 0.1, 2400);
+    impact(2.3, 0.45);
+    synth(open ? 440 : 880, open ? 880 : 440, 0.3, 0.06, 'triangle', 2.4);
+  },
   zap() { // hitting the ball
     impact(0, 0.55);
     synth(1800, 120, 0.35, 0.22, 'sawtooth', 0, 8000);
@@ -2025,12 +2384,13 @@ function updateSound() {
   }
   if (inSpace) return;
 
-  const fire = Math.max(0, 1 - Math.hypot(head.x - FX, head.z - LZ) / 7); // louder near the fireplace
+  const fire = Math.max(0, 1 - Math.hypot(head.x - FX, head.z - LZ) / 7,
+    inHall(head) ? 1 - Math.hypot(head.x - HXC, head.z - HZ0) / 14 : 0); // louder near a fireplace
   if (fire > 0 && now > nextCrackle) {
     noise(0.02 + Math.random() * 0.04, fire * (0.1 + Math.random() * 0.3), 800 + Math.random() * 2500);
     nextCrackle = now + 0.03 + Math.random() * 0.2;
   }
-  if (head.x < -HALF && now > nextNote) {
+  if ((head.x < -HALF || inHall(head)) && now > nextNote) {
     const [f, beats] = tune[noteIndex];
     tone(f, beats * 0.4, 0.09, 'triangle');
     tone(f * 2, beats * 0.25, 0.025);
