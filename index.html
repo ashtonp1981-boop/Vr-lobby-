@@ -769,7 +769,20 @@ box(HALF * 2 + 2 * T, 0.2, BRD, floorMat, 0, -0.1, BRZC);
 box(HALF * 2 + 2 * T, 0.2, BRD, ceilMat, 0, H + 0.1, BRZC);
 box(T, H, BRD, wallMat, -HALF - T / 2, H / 2, BRZC);
 box(T, H, BRD, wallMat, HALF + T / 2, H / 2, BRZC);
-box(HALF * 2 + 2 * T, H, T, wallMat, 0, H / 2, BR_FAR - T / 2);
+const FX0 = -8.4, FX1 = -6.0, FTOP = 6.4, farZ = BR_FAR - T / 2; // doorway, starting at balcony height
+box(FX0 - (-HALF - T), H, T, wallMat, ((-HALF - T) + FX0) / 2, H / 2, farZ);
+box((HALF + T) - FX1, H, T, wallMat, (FX1 + HALF + T) / 2, H / 2, farZ);
+box(FX1 - FX0, UP, T, wallMat, (FX0 + FX1) / 2, UP / 2, farZ);
+box(FX1 - FX0, H - FTOP, T, wallMat, (FX0 + FX1) / 2, (H + FTOP) / 2, farZ);
+for (const x of [FX0 - 0.1, FX1 + 0.1]) box(0.2, FTOP - UP, 0.5, steel, x, (UP + FTOP) / 2, farZ);
+box(FX1 - FX0 + 0.4, 0.25, 0.5, steel, (FX0 + FX1) / 2, FTOP + 0.12, farZ);
+box(FX1 - FX0, 0.06, 0.06, glow(0x9ff6ff), (FX0 + FX1) / 2, FTOP - 0.05, farZ + 0.27);
+
+// the corridor beyond the doorway, leading to the next level
+solidBox(FX0, FX1, UP - 0.2, UP, -23.5, BR_FAR, deck);
+box(FX1 - FX0 + 0.6, H, 0.3, wallMat, (FX0 + FX1) / 2, H / 2, -23.65);
+mesh(new THREE.PlaneGeometry(1.8, 0.6), textSign('NEXT LEVEL', '#7dffa0'), (FX0 + FX1) / 2, 4.6, -23.47);
+areas.push([FX0 + 0.3, FX1 - 0.3, -23.3, BR_FAR + M]);
 
 for (const x of [-6, -2, 2, 6]) for (const z of [-11.5, -15.2, -18.6]) {
   box(0.3, 0.08, 1.3, dark, x, H - 0.04, z);
@@ -783,7 +796,6 @@ for (const [x, z] of [[-3, -12.5], [3, -18]]) {
 const brRing = mesh(new THREE.RingGeometry(1.5, 1.7, 64), glow(0x39e6ff), 0, 0.02, -15.2);
 brRing.rotation.x = -Math.PI / 2;
 halo(0x39e6ff, 4, 0, 0.3, -15.2, 0.25);
-for (const x of [-3.5, 3.5]) for (const z of [-11.5, -14.5]) pillar(x, z);
 for (const [x, z, sz] of [[7, -12.2, 1], [7.9, -13, 0.8], [7.2, -14.4, 0.9]]) {
   box(sz, sz, sz, wood, x, sz / 2, z);
   obstacles.push([x, z, sz * 0.7, sz]);
@@ -797,7 +809,7 @@ for (let i = 0; i < 8; i++) {
 }
 
 // Balcony, like the lobby's
-solidBox(-8.9, 8.9, UP - 0.2, UP, -20.8, -17.5);   // far side
+solidBox(-8.9, 8.9, UP - 0.2, UP, -21.05, -17.5);   // far side
 solidBox(-8.9, -5.5, UP - 0.2, UP, -17.6, -12.9);  // left, where the stairs arrive
 solidBox(5.5, 8.9, UP - 0.2, UP, -17.6, -9.5);     // right side
 railing(-5.6, -5.5, -17.5, -12.9);
@@ -811,12 +823,27 @@ const blockLeaves = [-1, 1].map(side => {
   const g = new THREE.Group();
   g.position.set(side * BLK_W / 4, BLK_H / 2, backZ);
   scene.add(g);
-  mesh(new THREE.BoxGeometry(BLK_W / 2, BLK_H, 0.26), blkSteel, 0, 0, 0, g);
-  const front = mesh(new THREE.PlaneGeometry(BLK_W / 2, BLK_H), blkFace, 0, 0, 0.132, g);
-  mesh(new THREE.PlaneGeometry(BLK_W / 2 - 0.1, 0.35), hazard, 0, -BLK_H / 2 + 0.35, 0.14, g);
-  mesh(new THREE.PlaneGeometry(BLK_W / 2 - 0.3, 0.05), glow(0x39e6ff), 0, 0.55, 0.14, g);
-  const back = mesh(new THREE.PlaneGeometry(BLK_W / 2, BLK_H), blkFace, 0, 0, -0.132, g);
-  back.rotation.y = Math.PI;
+  // see-through window: each leaf holds one half, meeting at the centre seam
+  const hw = BLK_W / 4, hh = BLK_H / 2;
+  const hx0 = side < 0 ? 0.25 : -hw, hx1 = side < 0 ? hw : -0.25;
+  const hy0 = -0.4, hy1 = 0.8;
+  const pieces = [
+    [-hw, hw, hy1, hh],   // top
+    [-hw, hw, -hh, hy0],  // bottom
+  ];
+  if (hx0 > -hw) pieces.push([-hw, hx0, hy0, hy1]);
+  if (hx1 < hw) pieces.push([hx1, hw, hy0, hy1]);
+  for (const [x0, x1, y0, y1] of pieces) {
+    const w = x1 - x0, h = y1 - y0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    mesh(new THREE.BoxGeometry(w, h, 0.26), blkSteel, cx, cy, 0, g);
+    mesh(new THREE.PlaneGeometry(w, h), blkFace, cx, cy, 0.132, g);
+    const bk = mesh(new THREE.PlaneGeometry(w, h), blkFace, cx, cy, -0.132, g);
+    bk.rotation.y = Math.PI;
+  }
+  const glass = new THREE.MeshStandardMaterial({ color: 0x9ff6ff, transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.1, depthWrite: false });
+  mesh(new THREE.PlaneGeometry(hx1 - hx0, hy1 - hy0), glass, (hx0 + hx1) / 2, (hy0 + hy1) / 2, 0, g);
+  mesh(new THREE.PlaneGeometry(hw / 1 * 2 - 0.3, 0.05), glow(0x39e6ff), 0, 1.2, 0.14, g);
+  mesh(new THREE.PlaneGeometry(BLK_W / 2 - 0.1, 0.35), hazard, 0, -hh + 0.35, 0.14, g);
   return { g, side };
 });
 for (const side of [-1, 1]) box(0.25, BLK_H + 0.1, 0.5, blkSteel, side * (BLK_W / 2 + 0.12), (BLK_H + 0.1) / 2, backZ);
@@ -843,7 +870,7 @@ function updateBlock2(dt, t) {
   blockBeacon.material.color.setHex(moving ? 0xffb020 : blockDoor.amount > 0.95 ? 0x35ff70 : 0xff3a30);
   blockBeacon.scale.setScalar(moving ? 1 + 0.4 * Math.sin(t * 14) : 1);
 }
-for (const [x, z] of [[-7, -19.2], [-2, -19.2], [3, -19.2], [7.5, -19.2]]) {
+for (const [x, z] of [[-4.5, -19.2], [-2, -19.2], [3, -19.2], [7.5, -19.2]]) {
   cyl(0.12, UP - 0.2, steel, x, (UP - 0.2) / 2, z);
   obstacles.push([x, z, 0.3, UP - 0.2]);
 }
