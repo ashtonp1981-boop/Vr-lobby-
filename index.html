@@ -108,7 +108,10 @@ const floorMat = std(0xffffff, { map: canvasTexture(512, (g, s) => {
     g.strokeRect(0, i, 512, 0.1);
   }
 }, 9, 9) });
-const ceilMat = std(0x9a9da0);
+const grimeBump = canvasTexture(512, (g, s) => speckle(g, s, '#808080', 9000), 3, 3);
+wallMat.bumpMap = grimeBump; wallMat.bumpScale = 1.5; wallMat.needsUpdate = true;
+floorMat.bumpMap = grimeBump; floorMat.bumpScale = 2; floorMat.needsUpdate = true;
+const ceilMat = std(0x9a9da0, { bumpMap: grimeBump, bumpScale: 1.2 });
 const steel = std(0x4a4d52, { metalness: 0.5, roughness: 0.55 });
 const dark = std(0x1c1e22, { metalness: 0.4, roughness: 0.6 });
 const rust = std(0x6b4434, { metalness: 0.45, roughness: 0.65 });
@@ -739,6 +742,7 @@ const doorBlocks = [-1, 1].map(side => {
 let doorAmount = 0, doorOpen = false;
 
 function updateHorror(t) {
+  updateMotes(t);
   brLamps.forEach((l, i) => {
     const stutter = Math.sin(t * 23 + i * 5) > -0.6 ? 1 : 0.1;
     const pulse = 0.5 + 0.5 * Math.sin(t * 1.3 + i * 2);
@@ -777,8 +781,8 @@ const BR_FRONT = -HALF - T;   // back wall, outer face
 const BR_FAR = -42.0;         // far wall, inner face
 const BR_HALF = 13;           // half-width of the big room
 const BRZC = (BR_FRONT + BR_FAR) / 2, BRD = BR_FRONT - BR_FAR;
-const brWall = std(0x4a3232, { roughness: 0.9 });
-const brFloor = std(0x221a1a, { roughness: 0.85 });
+const brWall = std(0x4a3232, { roughness: 0.9, bumpMap: grimeBump, bumpScale: 2 });
+const brFloor = std(0x221a1a, { roughness: 0.85, bumpMap: grimeBump, bumpScale: 2.5 });
 const brCeil = std(0x181212, { roughness: 1 });
 box(BR_HALF * 2 + 2 * T, 0.2, BRD, brFloor, 0, -0.1, BRZC);
 box(BR_HALF * 2 + 2 * T, 0.2, BRD, brCeil, 0, H + 0.1, BRZC);
@@ -804,6 +808,56 @@ halo(0xff2a2a, 4, 0, 0.3, -15.2, 0.25);
 for (const [x, z, sz] of [[7, -12.2, 1], [7.9, -13, 0.8], [7.2, -14.4, 0.9]]) {
   box(sz, sz, sz, wood, x, sz / 2, z);
   obstacles.push([x, z, sz * 0.7, sz]);
+}
+
+// ---------- Soft shadows where the walls meet the floor ----------
+const aoTexture = (() => {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 4;
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 64, 0);
+  grad.addColorStop(0, 'rgba(0,0,0,0.55)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 4);
+  const t = new THREE.CanvasTexture(c);
+  return t;
+})();
+function aoStrip(cx, cz, len, theta) {   // dark at the wall (its left edge), fading into the room
+  const geo = new THREE.PlaneGeometry(0.9, len);
+  geo.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: aoTexture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
+  m.position.set(cx, 0.012, cz);
+  m.rotation.y = theta;
+  scene.add(m);
+}
+aoStrip(-HALF + 0.45, 0, 18, 0);
+aoStrip(HALF - 0.45, 0, 18, Math.PI);
+aoStrip(-5.5, -HALF + 0.45, 7, -Math.PI / 2);
+aoStrip(5.5, -HALF + 0.45, 7, -Math.PI / 2);
+aoStrip(-BR_HALF + 0.45, -25.6, 32.6, 0);
+aoStrip(BR_HALF - 0.45, -25.6, 32.6, Math.PI);
+aoStrip(0, BR_FAR + 0.45, 26, -Math.PI / 2);
+
+// Dust drifting in the air
+const moteCount = 260, moteBase = new Float32Array(moteCount * 3), moteArr = new Float32Array(moteCount * 3);
+for (let i = 0; i < moteCount; i++) {
+  const inBig = Math.random() < 0.6;
+  moteBase[i * 3] = (Math.random() * 2 - 1) * (inBig ? BR_HALF - 1 : HALF - 1);
+  moteBase[i * 3 + 1] = 0.6 + Math.random() * 5;
+  moteBase[i * 3 + 2] = inBig ? -10 - Math.random() * 31 : -HALF + 1 + Math.random() * (HALF * 2 - 2);
+}
+moteArr.set(moteBase);
+const moteGeo = new THREE.BufferGeometry();
+moteGeo.setAttribute('position', new THREE.BufferAttribute(moteArr, 3));
+scene.add(new THREE.Points(moteGeo, new THREE.PointsMaterial({ color: 0xfff0d8, size: 0.035, transparent: true, opacity: 0.45, depthWrite: false })));
+function updateMotes(t) {
+  for (let i = 0; i < moteCount; i++) {
+    moteArr[i * 3] = moteBase[i * 3] + Math.sin(t * 0.2 + i) * 0.25;
+    moteArr[i * 3 + 1] = moteBase[i * 3 + 1] + Math.sin(t * 0.3 + i * 1.7) * 0.2;
+    moteArr[i * 3 + 2] = moteBase[i * 3 + 2] + Math.cos(t * 0.22 + i * 0.7) * 0.25;
+  }
+  moteGeo.attributes.position.needsUpdate = true;
 }
 
 // ---------- Horror dressing for the big room ----------
@@ -1117,14 +1171,15 @@ function makeBrute() {
     const stride = Math.sin(t * f);
     headG.rotation.y = g.userData.stare ? 0 : run ? stride * 0.2 : Math.sin(t * 0.45) * 0.7 + Math.sin(t * 0.13) * 0.2 + twitch * Math.sin(t * 40) * 0.12;
     headG.rotation.z = twitch * 0.15 * Math.sin(t * 23);
-    headG.rotation.x = (run ? 0.3 : 0.12) + Math.sin(t * 1.7) * 0.02 - (g.userData.roar || 0) * 0.5;
-    upper.rotation.x = (run ? 0.55 : 0.22) + Math.sin(t * 1.1) * 0.02 + twitch * 0.05;
+    headG.rotation.x = (run ? 0.3 : 0.12) + Math.sin(t * 1.7) * 0.02 - (g.userData.roar || 0) * 0.5 + (g.userData.headPitch || 0);
+    upper.rotation.x = (run ? 0.55 : 0.22) + Math.sin(t * 1.1) * 0.02 + twitch * 0.05 + (g.userData.lean || 0);
     arms.forEach((a, i) => {
       a.rotation.x = run ? Math.sin(t * f + i * Math.PI) * 0.9 - 0.4 : Math.sin(t * 1.5 + i * Math.PI) * 0.15;
       a.rotation.z = (i ? 1 : -1) * twitch * 0.2 * Math.sin(t * 30);
     });
     legs.forEach((l, i) => { l.rotation.x = run ? Math.sin(t * f + i * Math.PI) * 0.7 : 0; });
     if (g.userData.armPose !== undefined) { arms[1].rotation.x = g.userData.armPose; arms[1].scale.set(1, g.userData.armScale ?? 1, 1); }
+    if (g.userData.armPoseL !== undefined) { arms[0].rotation.x = g.userData.armPoseL; arms[0].scale.set(1, g.userData.armScaleL ?? 1, 1); }
   };
   return g;
 }
@@ -1353,7 +1408,7 @@ const SPAWN = { x: 0, z: 6 };
 let scareT = -1, scareThrow = null, scareFadeIn = 0, scareChomp = -1;
 const smooth = (u) => { u = Math.min(1, Math.max(0, u)); return u * u * (3 - 2 * u); };
 let slamDone = -1;
-let cellRoared = false, punchDone = -1, glassGone = false;
+let cellRoared = false, cellHitDone = -1, glassGone = false;
 function spawnChips(x, y, z) {   // little glass pieces flying off each punch
   for (let i = 0; i < 8; i++) {
     const r = Math.random;
@@ -1419,18 +1474,18 @@ function updateScare(dt, t) {
     pose = -1.3 * k; armS = 1 + 1.2 * k;
   } else if (scareT < 7.6) {
     const idx = Math.floor((scareT - 1.2) / 1.6), local = (scareT - 1.2) - idx * 1.6;
-    if (local < 0.5) {                                 // raises you overhead
-      const from = idx === 0 ? -1.3 : 0.1, fromS = idx === 0 ? 2.2 : 1;
-      pose = from + (-1.9 - from) * smooth(local / 0.5);
-      armS = fromS + (1 - fromS) * smooth(local / 0.5);
-    } else if (local < 0.62) {                          // slams you down
+    if (local < 0.5) {                                 // raises you out in front
+      const from = idx === 0 ? -1.3 : -1.05;
+      pose = from + (-1.5 - from) * smooth(local / 0.5);
+      armS = 2.2;
+    } else if (local < 0.62) {                          // slams you down, well out in front of him
       const f = (local - 0.5) / 0.12;
-      pose = -1.9 + (0.1 + 1.9) * f * f;
-      armS = 1;
+      pose = -1.5 + (-1.05 + 1.5) * smooth(f);
+      armS = 2.2;
       if (slamDone < idx) { slamDone = idx; const tp0 = new THREE.Vector3(); b2.userData.tip.getWorldPosition(tp0); slamAt(tp0.x, tp0.z); }
-    } else { pose = 0.1; armS = 1; }
+    } else { pose = -1.05; armS = 2.2; }
   } else {                                             // lowers you down and lets you go
-    pose = 0.1 * (1 - smooth((scareT - 7.6) / 0.6)); armS = 1;
+    pose = -1.05 + 1.15 * smooth((scareT - 7.6) / 0.6); armS = 2.2 - 1.2 * smooth((scareT - 7.6) / 0.6);
     scareMat.opacity = Math.min(1, (scareT - 7.6) / 0.6);   // fade to black
   }
   b2.userData.armPose = pose;
@@ -1488,40 +1543,48 @@ function updateCell(dt, t) {
   cellTimer += dt;
   if (cellState === 'breaking') {
     const b = cellBrute;
-    const frontZ = cellFz - 1.4;   // close enough that his fist reaches the glass
+    const frontZ = cellFz - 1.4;   // close enough that his hands reach the glass
     b.position.x = CELL_X;
-    b.position.z = CELL_Z + (frontZ - CELL_Z) * smooth(cellTimer / 0.8);
+    const walkK = smooth(cellTimer / 0.8);
+    b.position.z = CELL_Z + (frontZ - CELL_Z) * walkK;
     b.rotation.y = 0;
-    b.userData.roar = smooth(cellTimer / 0.6);   // roaring the whole time
+    b.userData.roar = walkK;   // roaring the whole time
     if (cellTimer > 0.3 && !cellRoared) { cellRoared = true; sfx.roar(); }
-    // punches: each one swings the arm forward into the glass
-    const punchIdx = Math.floor((cellTimer - 1.0) / 0.9), local = (cellTimer - 1.0) - punchIdx * 0.9;
-    if (cellTimer >= 1.0 && punchIdx < 5 && local < 0.5) {
-      const reach = local < 0.2 ? smooth(local / 0.2) : 1 - smooth((local - 0.2) / 0.3);
-      b.userData.armPose = -0.2 - 1.25 * reach;
-      b.userData.armScale = 1;
-      if (local >= 0.2 && punchDone < punchIdx) {   // the hit
-        punchDone = punchIdx;
-        sfx.punch();
-        if (punchIdx % 2 === 1) sfx.roar();
-        crackMat.opacity = (punchIdx + 1) / 5;
-        spawnChips(CELL_X + (Math.random() - 0.5) * 2.2, 1.6 + Math.random() * 2.4, cellFz + 0.1);
-      }
-    } else {
-      b.userData.armPose = -0.2;
-      b.userData.armScale = 1;
+    // six different attacks, one per second: punch, other punch, double slam, headbutt, claw drag, big strike
+    const ai = Math.floor((cellTimer - 1.0) / 1.0), u = (cellTimer - 1.0) - ai;
+    let R = -0.2, L = -0.2, head = 0, lean = 0, lunge = 0, hitU = 2;
+    const bump = (v, hit) => (v < hit ? smooth(v / hit) : 1 - smooth((v - hit) / (1 - hit)));
+    if (cellTimer >= 1.0 && ai < 6) {
+      if (ai === 0) { R = -0.2 - 1.25 * bump(u, 0.3); hitU = 0.3; }
+      if (ai === 1) { L = -0.2 - 1.25 * bump(u, 0.3); hitU = 0.3; }
+      if (ai === 2) { R = L = -0.2 - 1.2 * bump(u, 0.4); head = 0.2 * bump(u, 0.4); hitU = 0.4; }
+      if (ai === 3) { R = L = -0.5; lean = 0.5 * bump(u, 0.45); head = 0.7 * bump(u, 0.45); lunge = bump(u, 0.45); hitU = 0.45; }
+      if (ai === 4) { R = u < 0.3 ? -0.2 - 2.1 * smooth(u / 0.3) : -2.3 + 1.8 * smooth((u - 0.3) / 0.7); hitU = 0.6; }
+      if (ai === 5) { R = L = u < 0.6 ? -0.2 - 2.0 * smooth(u / 0.6) : -2.2 + 1.6 * smooth((u - 0.6) / 0.4); hitU = 0.6; }
     }
-    if (cellTimer > 5.0 && !glassGone) {   // the glass goes
+    b.userData.armPose = R; b.userData.armScale = 1;
+    b.userData.armPoseL = L; b.userData.armScaleL = 1;
+    b.userData.headPitch = head; b.userData.lean = lean;
+    b.position.z += lunge * 0.5;
+    if (ai < 6 && cellTimer >= 1.0 && u >= hitU && cellHitDone < ai) {   // the hit
+      cellHitDone = ai;
+      sfx.punch();
+      if (ai % 2 === 1) sfx.roar();
+      crackMat.opacity = (ai + 1) / 6;
+      for (let k = 0; k < 2; k++) spawnChips(CELL_X + (Math.random() - 0.5) * 2.6, 1.4 + Math.random() * 2.8, cellFz + 0.1);
+    }
+    if (cellTimer > 6.8 && !glassGone) {   // the glass goes
       glassGone = true;
       cellGlass.visible = false;
       spawnShards(cellGlass);
       spawnPuff(CELL_X, 2.8, cellFz + 0.1, 60, 0xbff4ff, 0.25, 1.2, 2, true);
       crackPlane.visible = false;
     }
-    if (cellTimer > 6.0) {             // then the frame gives way and he steps out
+    if (cellTimer > 7.8) {             // then the frame gives way and he steps out
       cellState = 'smashed';
       b.userData.roar = 0;
-      b.userData.armPose = undefined;
+      b.userData.armPose = undefined; b.userData.armPoseL = undefined;
+      b.userData.headPitch = 0; b.userData.lean = 0;
       for (const i of cellFrontObs) obstacles[i][3] = -10;   // the front is open now
       shatterCell();
     }
