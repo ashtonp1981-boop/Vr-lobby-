@@ -1338,10 +1338,84 @@ function pickRoamTarget() {
   }
   return new THREE.Vector3(0, 0, -20);
 }
+// ---------- Jump scare: he catches you, bites, throws you and you respawn ----------
+const scareMat = new THREE.MeshBasicMaterial({ color: 0xaa0000, transparent: true, opacity: 0, depthTest: false, depthWrite: false });
+const scareOverlay = mesh(new THREE.PlaneGeometry(2, 1.5), scareMat, 0, 0, 0);
+scareOverlay.renderOrder = 999;
+scareOverlay.visible = false;
+const SPAWN = { x: 0, z: 6 };
+let scareT = -1, scareThrow = null, scareFadeIn = 0, scareChomp = -1;
+function startScare() {
+  scareT = 0;
+  scareThrow = null;
+  scareChomp = -1;
+  cellState = 'scare';
+  sfx.scare();
+}
+function updateScare(dt, t) {
+  scareT += dt;
+  const b = cellBrute;
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  // the overlay sits in front of your eyes
+  scareOverlay.visible = true;
+  const vp = new THREE.Vector3(), vd = new THREE.Vector3();
+  cam.getWorldPosition(vp);
+  cam.getWorldDirection(vd);
+  scareOverlay.position.copy(vp).addScaledVector(vd, 0.3);
+  cam.getWorldQuaternion(scareOverlay.quaternion);
+  if (scareT < 0.5) {               // flash red
+    scareMat.color.setHex(0xaa0000);
+    scareMat.opacity = Math.min(0.9, scareT * 2);
+  } else if (scareT < 1.8) {        // he grabs you and lifts you up to his mouth
+    const k = Math.min(1, (scareT - 0.5) / 0.6);
+    rig.position.set(b.position.x + Math.sin(t * 45) * 0.12, 1.2 + 2.4 * k, b.position.z + 0.5 + Math.cos(t * 38) * 0.12);
+    scareMat.opacity = 0.6 + 0.2 * Math.sin(t * 30);
+  } else if (scareT < 2.7) {        // he bites you, three times
+    const phase = Math.floor((scareT - 1.8) / 0.3);
+    if (phase !== scareChomp) { scareChomp = phase; sfx.chomp(); }
+    rig.position.set(b.position.x + Math.sin(t * 50) * 0.3, 3.4 + Math.sin(t * 35) * 0.3, b.position.z + 0.5);
+    scareMat.color.setHex(0xaa0000);
+    scareMat.opacity = Math.max(0, 0.9 - ((scareT - 1.8) % 0.3) * 3);
+  } else if (scareT < 3.4) {        // he throws you
+    if (!scareThrow) {
+      const dx = rig.position.x - b.position.x, dz = rig.position.z - b.position.z, len = Math.hypot(dx, dz) || 1;
+      scareThrow = { x: dx / len * 9 + (Math.random() - 0.5) * 3, y: 6, z: dz / len * 9 + (Math.random() - 0.5) * 3 };
+      sfx.throwWhoosh();
+    }
+    rig.position.x += scareThrow.x * dt;
+    rig.position.y += scareThrow.y * dt;
+    rig.position.z += scareThrow.z * dt;
+    scareThrow.y -= 9.8 * dt;
+    if (rig.position.y < 0) { rig.position.y = 0; scareThrow.x *= 0.4; scareThrow.z *= 0.4; scareThrow.y = 0; }
+    rig.rotation.y += 10 * dt;
+    scareMat.opacity = 0.5;
+  } else if (scareT < 4.0) {        // fade to black
+    rig.rotation.y = 0;
+    scareMat.color.setHex(0x000000);
+    scareMat.opacity = Math.min(1, (scareT - 3.4) / 0.5);
+  } else {                          // back at the start, he returns to the cell area
+    rig.position.set(SPAWN.x, 0, SPAWN.z);
+    rig.rotation.y = 0;
+    const far = pickRoamTarget();
+    b.position.set(far.x, 0, far.z);
+    cellState = 'free';
+    cellTarget = null;
+    scareT = -1;
+    scareFadeIn = 0.8;
+  }
+}
+
 function updateCell(dt, t) {
   cellBrute.userData.animate?.(t);
   updateDebris(dt);
   updatePuffs(dt);
+  if (scareT >= 0) { updateScare(dt, t); return; }
+  if (scareFadeIn > 0) {            // fade back in from black
+    scareFadeIn -= dt;
+    scareMat.color.setHex(0x000000);
+    scareMat.opacity = Math.max(0, scareFadeIn / 0.8);
+    scareOverlay.visible = scareFadeIn > 0;
+  }
   if (cellState === 'breaking') crackMat.opacity = Math.min(1, cellTimer / 1.2);
   const alarm = Math.sin(t * 6) > 0;
   cellBeacons.forEach(b => b.material.color.setHex(cellState === 'caged' ? (alarm ? 0x991515 : 0x220505) : 0xff2a2a));
@@ -1372,6 +1446,16 @@ function updateCell(dt, t) {
     moveTowards(cellBrute, CELL_X, cellFz + CELL_T + 3, 7, dt);
     if (cellBrute.position.z > cellFz + CELL_T + 2.5) { cellState = 'free'; cellTarget = null; }
     return;
+  }
+  // he comes after you if you're close, and you have to run
+  camera.getWorldPosition(cellHead);
+  const pd = Math.hypot(cellHead.x - cellBrute.position.x, cellHead.z - cellBrute.position.z);
+  if (cellState === 'free' && pd < 16) cellState = 'chase';
+  if (cellState === 'chase') {
+    cellBrute.userData.running = true;
+    if (pd < 1.4) { startScare(); return; }
+    if (pd < 34) { moveTowards(cellBrute, cellHead.x, cellHead.z, 6.2, dt); return; }
+    cellState = 'free';
   }
   // free: run around the room to test him
   if (!cellTarget || cellRetarget <= 0 || Math.hypot(cellTarget.x - cellBrute.position.x, cellTarget.z - cellBrute.position.z) < 1) {
@@ -2639,6 +2723,20 @@ const sfx = {
     noise(2.3, 0.12, 200, 60, 0.1, true);
     synth(48, 40, 2.4, 0.12, 'sine', 0.1, 300);
     impact(2.3, 0.2);
+  },
+  scare() { // sudden low hit and a screech
+    noise(1.2, 0.6, 2000, 80, 0, true);
+    impact(0, 0.9);
+    synth(55, 30, 1.2, 0.35, 'sawtooth', 0, 400);
+    synth(900, 220, 0.7, 0.12, 'sawtooth', 0.1, 2500);
+  },
+  chomp() { // a crunching bite
+    impact(0, 0.5);
+    noise(0.12, 0.7, 1800, 200, 0, false);
+  },
+  throwWhoosh() {
+    noise(0.8, 0.4, 400, 2000, 0, true);
+    synth(300, 80, 0.6, 0.1, 'triangle');
   },
   cellBreak() { // wall smashing, then a roar
     impact(0, 0.7);
