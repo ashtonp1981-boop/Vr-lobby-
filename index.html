@@ -1874,10 +1874,10 @@ function lift(speed, dt) {
 walls.push(gateBox);
 
 const furTex = canvasTexture(256, (g, n) => { // fine hair strokes
-  g.fillStyle = '#4a382d';
+  g.fillStyle = '#1e1714';
   g.fillRect(0, 0, n, n);
   for (let i = 0; i < 2600; i++) {
-    g.strokeStyle = ['#2a1d15', '#6b5342', '#3a2a20', '#86705c'][i % 4];
+    g.strokeStyle = ['#0c0907', '#3b2d26', '#171210', '#4d3b32'][i % 4];
     const x = Math.random() * n, y = Math.random() * n;
     g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.random() * 4 - 2, y + 6 + Math.random() * 10); g.stroke();
   }
@@ -1898,8 +1898,8 @@ function limbGeometry(radii) {
   geo.computeVertexNormals();
   return geo;
 }
-const upperGeo = limbGeometry([0.05, 0.062, 0.066, 0.057, 0.045, 0.039]); // shoulder to elbow
-const foreGeo = limbGeometry([0.04, 0.055, 0.059, 0.05, 0.039, 0.032]);  // elbow to wrist
+const upperGeo = limbGeometry([0.07, 0.09, 0.096, 0.082, 0.062, 0.054]); // shoulder to elbow
+const foreGeo = limbGeometry([0.055, 0.074, 0.079, 0.066, 0.05, 0.042]);  // elbow to wrist
 const jointGeo = new THREE.SphereGeometry(1, 16, 12);
 const capsule = (r, len) => new THREE.CapsuleGeometry(r, len, 4, 10);
 
@@ -1927,9 +1927,9 @@ for (const s of controllers) {
   s.upper = mesh(upperGeo, fur, 0, 0, 0, s.arm);
   s.fore = mesh(foreGeo, fur, 0, 0, 0, s.arm);
   s.shoulderBall = mesh(jointGeo, fur, 0, 0, 0, s.arm);
-  s.shoulderBall.scale.setScalar(0.066);
+  s.shoulderBall.scale.setScalar(0.094);
   s.elbowBall = mesh(jointGeo, fur, 0, 0, 0, s.arm);
-  s.elbowBall.scale.setScalar(0.041);
+  s.elbowBall.scale.setScalar(0.06);
   s.hand.visible = s.arm.visible = false;
   scene.add(s.hand, s.arm);
   s.anchor = new THREE.Vector3();
@@ -2041,8 +2041,8 @@ function gorilla(dt) {
     const side = s.source.handedness === 'left' ? -1 : 1;
     const yaw = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ').y;
     body.localToWorld(shoulder.set(side * 0.22, -0.3, 0.07).applyAxisAngle(up, yaw).add(camera.position));
-    s.hand.scale.set(-side * 0.82, 0.82, 0.82); // slim, with each thumb on the inside
-    wrist.set(0, 0, 0.09).applyQuaternion(s.hand.quaternion).add(s.hand.position);
+    s.hand.scale.set(-side * 0.6, 0.6, 0.6); // proportioned to the arm, with each thumb on the inside
+    wrist.set(0, 0, 0.06).applyQuaternion(s.hand.quaternion).add(s.hand.position);
 
     // bend the elbow outwards, down and back
     span.subVectors(wrist, shoulder);
