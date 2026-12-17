@@ -738,12 +738,23 @@ const doorBlocks = [-1, 1].map(side => {
 });
 let doorAmount = 0, doorOpen = false;
 
+function updateHorror(t) {
+  brLamps.forEach((l, i) => {
+    const stutter = Math.sin(t * 23 + i * 5) > -0.6 ? 1 : 0.1;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 1.3 + i * 2);
+    l.intensity = (6 + 10 * pulse) * stutter;
+  });
+  redLamps.forEach((m, i) => {
+    const b = 0.55 + 0.45 * Math.abs(Math.sin(t * 1.7 + i));
+    m.material.color.setRGB(b, 0.05 * b, 0.05 * b);
+  });
+}
 function updateDoor(dt) {
   camera.getWorldPosition(head);
   const nearDoor = Math.hypot(head.x, head.z - DOOR_Z) < 3.4 && head.y < 4;
   const inside = Math.hypot(head.x, head.z - RZ) < CH_R + 0.5;   // never shut with someone in it
   const want = nearDoor || inside;
-  if (want !== doorOpen) { doorOpen = want; sfx.door(want); }
+  if (want !== doorOpen) { doorOpen = want; }
   doorAmount = THREE.MathUtils.clamp(doorAmount + (want ? 1 : -1) * dt * 1.8, 0, 1);
   const ease = doorAmount * doorAmount * (3 - 2 * doorAmount);
   for (const p of panels) p.g.position.x = p.side * (0.28 + ease * 0.66);
@@ -763,12 +774,15 @@ areas.push([-3 + M, 3 - M, START_Z + M, END - M]);
 
 // ---------- Big room behind the containment door ----------
 const BR_FRONT = -HALF - T;   // back wall, outer face
-const BR_FAR = -21.0;         // far wall, inner face
+const BR_FAR = -30.0;         // far wall, inner face (room lengthened)
 const BRZC = (BR_FRONT + BR_FAR) / 2, BRD = BR_FRONT - BR_FAR;
-box(HALF * 2 + 2 * T, 0.2, BRD, floorMat, 0, -0.1, BRZC);
-box(HALF * 2 + 2 * T, 0.2, BRD, ceilMat, 0, H + 0.1, BRZC);
-box(T, H, BRD, wallMat, -HALF - T / 2, H / 2, BRZC);
-box(T, H, BRD, wallMat, HALF + T / 2, H / 2, BRZC);
+const brWall = std(0x4a3232, { roughness: 0.9 });
+const brFloor = std(0x221a1a, { roughness: 0.85 });
+const brCeil = std(0x181212, { roughness: 1 });
+box(HALF * 2 + 2 * T, 0.2, BRD, brFloor, 0, -0.1, BRZC);
+box(HALF * 2 + 2 * T, 0.2, BRD, brCeil, 0, H + 0.1, BRZC);
+box(T, H, BRD, brWall, -HALF - T / 2, H / 2, BRZC);
+box(T, H, BRD, brWall, HALF + T / 2, H / 2, BRZC);
 const FX0 = -8.4, FX1 = -6.0, FTOP = 6.4, farZ = BR_FAR - T / 2; // doorway, starting at balcony height
 box(FX0 - (-HALF - T), H, T, wallMat, ((-HALF - T) + FX0) / 2, H / 2, farZ);
 box((HALF + T) - FX1, H, T, wallMat, (FX1 + HALF + T) / 2, H / 2, farZ);
@@ -779,26 +793,412 @@ box(FX1 - FX0 + 0.4, 0.25, 0.5, steel, (FX0 + FX1) / 2, FTOP + 0.12, farZ);
 box(FX1 - FX0, 0.06, 0.06, glow(0x9ff6ff), (FX0 + FX1) / 2, FTOP - 0.05, farZ + 0.27);
 
 // the corridor beyond the doorway, leading to the next level
-solidBox(FX0, FX1, UP - 0.2, UP, -23.5, BR_FAR, deck);
-box(FX1 - FX0 + 0.6, H, 0.3, wallMat, (FX0 + FX1) / 2, H / 2, -23.65);
-mesh(new THREE.PlaneGeometry(1.8, 0.6), textSign('NEXT LEVEL', '#7dffa0'), (FX0 + FX1) / 2, 4.6, -23.47);
-areas.push([FX0 + 0.3, FX1 - 0.3, -23.3, BR_FAR + M]);
+solidBox(FX0, FX1, UP - 0.2, UP, BR_FAR - 2.5, BR_FAR, deck);
+box(FX1 - FX0 + 0.6, H, 0.3, wallMat, (FX0 + FX1) / 2, H / 2, BR_FAR - 2.65);
+mesh(new THREE.PlaneGeometry(1.8, 0.6), textSign('NEXT LEVEL', '#7dffa0'), (FX0 + FX1) / 2, 4.6, BR_FAR - 2.47);
+areas.push([FX0 + 0.3, FX1 - 0.3, BR_FAR - 2.3, BR_FAR + M]);
 
-for (const x of [-6, -2, 2, 6]) for (const z of [-11.5, -15.2, -18.6]) {
+for (const x of [-6, -2, 2, 6]) for (const z of [-11.5, -15.2, -18.6, -22.5, -26.5]) {
   box(0.3, 0.08, 1.3, dark, x, H - 0.04, z);
-  box(0.2, 0.04, 1.15, glow(0xf0f7ff), x, H - 0.09, z);
+  box(0.2, 0.04, 1.15, glow(0xff4a4a), x, H - 0.09, z);
 }
-for (const [x, z] of [[-3, -12.5], [3, -18]]) {
-  const lamp = new THREE.PointLight(0xdcecff, 26, 16, 2);
+const brLamps = [];
+for (const [x, z] of [[-3, -12.5], [3, -18], [-3, -24]]) {
+  const lamp = new THREE.PointLight(0xff2a2a, 12, 16, 2);
   lamp.position.set(x, H - 1, z);
   scene.add(lamp);
+  brLamps.push(lamp);
 }
-const brRing = mesh(new THREE.RingGeometry(1.5, 1.7, 64), glow(0x39e6ff), 0, 0.02, -15.2);
+const brRing = mesh(new THREE.RingGeometry(1.5, 1.7, 64), glow(0xff2a2a), 0, 0.02, -15.2);
 brRing.rotation.x = -Math.PI / 2;
-halo(0x39e6ff, 4, 0, 0.3, -15.2, 0.25);
+halo(0xff2a2a, 4, 0, 0.3, -15.2, 0.25);
 for (const [x, z, sz] of [[7, -12.2, 1], [7.9, -13, 0.8], [7.2, -14.4, 0.9]]) {
   box(sz, sz, sz, wood, x, sz / 2, z);
   obstacles.push([x, z, sz * 0.7, sz]);
+}
+
+// ---------- Horror dressing for the big room ----------
+function horrorDecal(kind) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const x = c.getContext('2d');
+  let seed = kind === 'blood' ? 99 : 41;
+  const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  if (kind === 'blood') {
+    for (let i = 0; i < 26; i++) {
+      const sx = r() * 512, len = 120 + r() * 300, w = 3 + r() * 9;
+      x.fillStyle = 'rgba(95,6,6,0.85)';
+      x.fillRect(sx, 0, w, len);
+      x.beginPath(); x.arc(sx + w / 2, len, w * 0.8, 0, Math.PI * 2); x.fill();
+    }
+    for (let i = 0; i < 40; i++) {
+      x.fillStyle = `rgba(80,4,4,${0.4 + r() * 0.4})`;
+      x.beginPath(); x.arc(r() * 512, r() * 512, 2 + r() * 6, 0, Math.PI * 2); x.fill();
+    }
+  } else {
+    for (let i = 0; i < 4; i++) {
+      const ox = 120 + i * 80 + r() * 20;
+      x.lineCap = 'round';
+      x.strokeStyle = 'rgba(10,8,8,0.9)'; x.lineWidth = 6;
+      x.beginPath(); x.moveTo(ox, 60); x.quadraticCurveTo(ox + 40 + r() * 20, 260, ox - 30 + r() * 20, 450); x.stroke();
+      x.strokeStyle = 'rgba(180,170,160,0.25)'; x.lineWidth = 2;
+      x.beginPath(); x.moveTo(ox + 5, 60); x.quadraticCurveTo(ox + 45, 260, ox - 25, 450); x.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const decalMat = (kind) => new THREE.MeshStandardMaterial({
+  map: horrorDecal(kind), transparent: true, alphaTest: 0.05, roughness: 0.35,
+  depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+});
+const bloodMat = decalMat('blood'), clawMat = decalMat('claw');
+for (const [z, y, kind] of [[-22, 1.7, 'blood'], [-26, 1.4, 'claw'], [-29, 1.8, 'blood']]) {
+  mesh(new THREE.PlaneGeometry(2.4, 2.6), kind === 'blood' ? bloodMat : clawMat, -HALF + 0.02, y, z).rotation.y = Math.PI / 2;
+}
+for (const [z, y, kind] of [[-12.5, 1.6, 'blood'], [-19.5, 1.6, 'claw'], [-24.5, 1.5, 'blood']]) {
+  mesh(new THREE.PlaneGeometry(2.4, 2.6), kind === 'blood' ? bloodMat : clawMat, HALF - 0.02, y, z).rotation.y = -Math.PI / 2;
+}
+
+// Red emergency cages on the ceiling
+const redLamps = [];
+for (const z of [-13, -17, -21, -25, -29]) for (const x of [-6.5, 6.5]) {
+  redLamps.push(mesh(new THREE.SphereGeometry(0.2, 16, 12), glow(0xff2a2a), x, H - 0.3, z));
+}
+
+// Chains hanging from the ceiling, with hooks
+for (const [x, z, len] of [[-3.5, -24.5, 3.4], [2.5, -28.5, 4.2], [4.5, -19.5, 3.0]]) {
+  const n = Math.round(len / 0.11);
+  for (let k = 0; k < n; k++) {
+    const link = mesh(new THREE.TorusGeometry(0.045, 0.012, 8, 16), steel, x, H - 0.12 - k * 0.11, z);
+    link.rotation.x = k % 2 ? 0 : Math.PI / 2;
+  }
+  mesh(new THREE.TorusGeometry(0.09, 0.022, 8, 16, Math.PI * 1.5), steel, x, H - len - 0.1, z).rotation.z = 0.6;
+}
+
+const makeMonsterBrute = (() => {
+// ---------- Helpers ----------
+const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.05, ...extra });
+const glowMat = (color) => new THREE.MeshBasicMaterial({ color });
+const eyeWhite = mat(0xf2f2f2, { roughness: 0.3 });
+const pupil = mat(0x111111, { roughness: 0.2 });
+
+// Smooth, lumpy displacement along the normals (gives organic skin, not flat faces)
+function lump(geo, amp, f = 3, seed = 0) {
+  if (!amp) return geo;
+  const p = geo.attributes.position, n = geo.attributes.normal;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const d = amp * 0.5 * (Math.sin(x * f * 4 + seed) * Math.cos(y * f * 3.1) + Math.sin(z * f * 5.3 + y * f + seed));
+    p.setXYZ(i, x + n.getX(i) * d, y + n.getY(i) * d, z + n.getZ(i) * d);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// A smooth blob: sphere, lumpy, then stretched to shape
+function blob(r, sc = [1, 1, 1], amp = 0, seed = 0) {
+  const geo = new THREE.SphereGeometry(r, 40, 28);
+  lump(geo, amp, 3, seed);
+  geo.scale(sc[0], sc[1], sc[2]);
+  return geo;
+}
+
+function add(geo, m, parent, x = 0, y = 0, z = 0) {
+  const o = new THREE.Mesh(geo, m);
+  o.position.set(x, y, z);
+  o.castShadow = true;
+  parent.add(o);
+  return o;
+}
+
+// Limb built from spheres joined by tubes: pts = [[x, y, z, radius], ...]
+function limb(pts, m, parent) {
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y, z, r] = pts[i];
+    add(new THREE.SphereGeometry(r, 32, 24), m, parent, x, y, z);
+    if (i < pts.length - 1) {
+      const [x2, y2, z2, r2] = pts[i + 1];
+      const curve = new THREE.LineCurve3(new THREE.Vector3(x, y, z), new THREE.Vector3(x2, y2, z2));
+      add(new THREE.TubeGeometry(curve, 12, (r + r2) / 2, 24, false), m, parent);
+    }
+  }
+}
+
+// Procedural skin: mottled colour, pores, veins and cracks, also used as a bump map
+function skinTexture(hex, { veins = false, cracks = 0 } = {}) {
+  const N = 1024;
+  const make = () => { const c = document.createElement('canvas'); c.width = c.height = N; return c; };
+  const cm = make(), cb = make();
+  const x = cm.getContext('2d'), b = cb.getContext('2d');
+  x.fillStyle = '#' + hex.toString(16).padStart(6, '0');
+  x.fillRect(0, 0, N, N);
+  b.fillStyle = '#808080';
+  b.fillRect(0, 0, N, N);
+  let seed = hex || 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // large patches: bruising, greyed and yellowed areas, with matching relief
+  for (let i = 0; i < 380; i++) {
+    const bx = rnd() * N, by = rnd() * N, br = 20 + rnd() * 110;
+    const r = rnd();
+    const g = x.createRadialGradient(bx, by, 0, bx, by, br);
+    g.addColorStop(0, r < 0.55 ? 'rgba(40,46,34,0.4)' : r < 0.8 ? 'rgba(120,120,95,0.22)' : 'rgba(150,60,50,0.18)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g;
+    x.fillRect(bx - br, by - br, br * 2, br * 2);
+    const gb = b.createRadialGradient(bx, by, 0, bx, by, br);
+    gb.addColorStop(0, rnd() < 0.5 ? 'rgba(60,60,60,0.35)' : 'rgba(200,200,200,0.3)');
+    gb.addColorStop(1, 'rgba(128,128,128,0)');
+    b.fillStyle = gb;
+    b.fillRect(bx - br, by - br, br * 2, br * 2);
+  }
+  // sharp pores and fine grain
+  for (let i = 0; i < 14000; i++) {
+    const px = rnd() * N, py = rnd() * N, sz = 1 + rnd() * 1.5;
+    x.fillStyle = `rgba(0,0,0,${0.08 + rnd() * 0.14})`;
+    x.fillRect(px, py, sz, sz);
+    b.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.4)';
+    b.fillRect(px, py, sz, sz);
+  }
+  if (veins) {
+    for (let i = 0; i < 40; i++) {
+      let px = rnd() * N, py = rnd() * N;
+      x.strokeStyle = `rgba(90,20,40,${0.35 + rnd() * 0.25})`;
+      x.lineWidth = 1.5 + rnd() * 1.5;
+      x.beginPath();
+      x.moveTo(px, py);
+      for (let k = 0; k < 5; k++) {
+        const nx = px + (rnd() - 0.5) * 160, ny = py + (rnd() - 0.5) * 160;
+        x.quadraticCurveTo(px + (rnd() - 0.5) * 80, py + (rnd() - 0.5) * 80, nx, ny);
+        px = nx; py = ny;
+      }
+      x.stroke();
+    }
+  }
+  for (let i = 0; i < cracks; i++) {
+    let px = rnd() * N, py = rnd() * N;
+    x.strokeStyle = 'rgba(12,10,8,0.75)'; x.lineWidth = 2.5;
+    b.strokeStyle = 'rgba(0,0,0,1)'; b.lineWidth = 4;
+    x.beginPath(); b.beginPath();
+    x.moveTo(px, py); b.moveTo(px, py);
+    for (let k = 0; k < 7; k++) {
+      px += (rnd() - 0.5) * 60; py += (rnd() - 0.5) * 60;
+      x.lineTo(px, py); b.lineTo(px, py);
+    }
+    x.stroke(); b.stroke();
+  }
+  const map = new THREE.CanvasTexture(cm);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const bump = new THREE.CanvasTexture(cb);
+  for (const t of [map, bump]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; }
+  return { map, bump };
+}
+const texMat = (hex, opts = {}, extra = {}) => {
+  const { map, bump } = skinTexture(hex, opts);
+  return mat(0xffffff, { map, bumpMap: bump, bumpScale: 2.5, ...extra });
+};
+
+const scleraMat = new THREE.MeshStandardMaterial({ map: skinTexture(0xe9e3d0, { veins: true }).map, roughness: 0.2 });
+const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const rimMat = mat(0x1a1410, { roughness: 0.5 });
+const irisCache = new Map();
+function irisTexture(color) {
+  if (irisCache.has(color)) return irisCache.get(color);
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const x = c.getContext('2d');
+  const col = '#' + color.toString(16).padStart(6, '0');
+  const g = x.createRadialGradient(128, 128, 10, 128, 128, 128);
+  g.addColorStop(0, '#030303');
+  g.addColorStop(0.22, '#0a0a0a');
+  g.addColorStop(0.3, col);
+  g.addColorStop(0.75, col);
+  g.addColorStop(1, '#0b0b0b');
+  x.fillStyle = g;
+  x.beginPath(); x.arc(128, 128, 128, 0, Math.PI * 2); x.fill();
+  for (let i = 0; i < 70; i++) {
+    const a = (i / 70) * Math.PI * 2;
+    x.strokeStyle = `rgba(255,255,255,${0.05 + (i % 3) * 0.04})`;
+    x.lineWidth = 1;
+    x.beginPath();
+    x.moveTo(128 + Math.cos(a) * 40, 128 + Math.sin(a) * 40);
+    x.lineTo(128 + Math.cos(a) * 120, 128 + Math.sin(a) * 120);
+    x.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  irisCache.set(color, tex);
+  return tex;
+}
+
+// Detailed eye: sclera with veins, textured iris, pupil, wet highlight and lid rim
+function eye(x, y, z, size, parent, glow = null, intense = false) {
+  const grp = new THREE.Group();
+  grp.position.set(x, y, z);
+  parent.add(grp);
+  add(new THREE.SphereGeometry(size, 48, 36), scleraMat, grp);
+  const iris = new THREE.Mesh(new THREE.CircleGeometry(size * 0.56, 64), new THREE.MeshStandardMaterial({
+    map: irisTexture(glow ?? 0x6b8f4a), roughness: 0.15,
+    emissive: new THREE.Color(glow ?? 0x000000), emissiveIntensity: glow ? (intense ? 3.2 : 0.6) : 0,
+  }));
+  iris.position.z = size * 0.86;
+  grp.add(iris);
+  const pupilDisc = new THREE.Mesh(new THREE.CircleGeometry(size * 0.24, 48), pupil);
+  pupilDisc.position.z = size * 0.885;
+  grp.add(pupilDisc);
+  const glint = new THREE.Mesh(new THREE.SphereGeometry(size * 0.1, 16, 12), glintMat);
+  glint.position.set(size * 0.3, size * 0.3, size * 0.8);
+  grp.add(glint);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(size * 0.72, size * 0.07, 12, 64), rimMat);
+  rim.position.z = size * 0.7;
+  grp.add(rim);
+  if (intense) {
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(size * 2.6, 24, 16), new THREE.MeshBasicMaterial({
+      color: glow, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    grp.add(halo);
+  }
+  return grp;
+}
+
+// ---------- 2. Brute ----------
+function makeBrute() {
+  const g = new THREE.Group();
+  const tex = skinTexture(0x1c1b1f, { veins: true, cracks: 6 });
+  // slightly oily, layered skin look
+  const skin = new THREE.MeshPhysicalMaterial({
+    color: 0x040405, bumpMap: tex.bump, bumpScale: 3, roughness: 0.35,
+    sheen: 0.4, sheenRoughness: 0.5, sheenColor: new THREE.Color(0x202024),
+    clearcoat: 0.5, clearcoatRoughness: 0.25,
+  });
+  const bone = mat(0xe8dcc0, { roughness: 0.4 });
+
+  // upper body pivots at the hips and leans forward
+  const upper = new THREE.Group();
+  upper.position.set(0, 1.2, 0);
+  upper.rotation.x = 0.22;
+  g.add(upper);
+  const prof = [[0, 0], [0.5, 0.05], [0.7, 0.5], [0.8, 1.0], [0.72, 1.5], [0.5, 1.85], [0, 1.95]]
+    .map(([r, y]) => new THREE.Vector2(r, y));
+  add(lump(new THREE.LatheGeometry(prof, 56), 0.03, 2, 2), skin, upper);
+
+  // head, which turns and twitches
+  const headG = new THREE.Group();
+  headG.position.set(0, 2.35, 0.05);
+  upper.add(headG);
+  add(blob(0.66, [1, 1.05, 0.95], 0.04, 4), skin, headG);
+  for (const s of [-1, 1]) limb([[s * 0.45, 0.55, 0, 0.14], [s * 0.7, 0.9, 0.1, 0.08], [s * 0.95, 1.15, 0.2, 0.03]], bone, headG);
+  eye(-0.26, 0.15, 0.55, 0.12, headG, 0xff1a10, true);
+  eye(0.26, 0.15, 0.55, 0.12, headG, 0xff1a10, true);
+  // red light spilling from the eyes
+  const redLight = new THREE.PointLight(0xff2a1a, 2.5, 3.5, 2);
+  redLight.position.set(0, 0.1, 0.9);
+  headG.add(redLight);
+
+  // arms, pivoting at the shoulders
+  const arms = [];
+  for (const s of [-1, 1]) {
+    const a = new THREE.Group();
+    a.position.set(s * 0.75, 1.6, 0);
+    upper.add(a);
+    limb([[0, 0, 0, 0.32], [s * 0.1, -0.9, 0.05, 0.27], [s * 0.2, -1.8, 0.12, 0.24], [s * 0.25, -2.5, 0.2, 0.3]], skin, a);
+    arms.push(a);
+  }
+
+  // legs
+  for (const x of [-0.45, 0.45]) limb([[x, 1.3, 0, 0.36], [x, 0.7, 0.05, 0.3], [x, 0.2, 0.15, 0.32]], skin, g);
+
+  g.scale.set(0.55, 1.55, 0.55); // much taller and lankier
+  g.userData.animate = (t) => {
+    // sudden jerks now and then
+    const twitch = Math.pow(Math.max(0, Math.sin(t * 0.9 + 1.3)), 14);
+    headG.rotation.y = Math.sin(t * 0.45) * 0.7 + Math.sin(t * 0.13) * 0.2 + twitch * Math.sin(t * 40) * 0.12;
+    headG.rotation.z = twitch * 0.15 * Math.sin(t * 23);
+    headG.rotation.x = 0.12 + Math.sin(t * 1.7) * 0.02;
+    upper.rotation.x = 0.22 + Math.sin(t * 1.1) * 0.02 + twitch * 0.05;
+    arms.forEach((a, i) => {
+      a.rotation.x = Math.sin(t * 1.5 + i * Math.PI) * 0.15;
+      a.rotation.z = (i ? 1 : -1) * twitch * 0.2 * Math.sin(t * 30);
+    });
+  };
+  return g;
+}
+
+
+  return makeBrute;
+})();
+
+// ---------- Monster containment cell: the black brute breaks out when you come near ----------
+const cellSteel = std(0x3a4048, { metalness: 0.7, roughness: 0.4 });
+const CELL_X = -3, CELL_Z = -13.5, CELL_HS = 2.2;
+const cellFz = CELL_Z + CELL_HS;   // front wall, facing the door
+const cellParts = [];              // front wall pieces and glass that smash away
+const cellFrontObs = [];           // front wall obstacle indices, opened at breakout
+box(CELL_HS * 2, H, 0.3, cellSteel, CELL_X, H / 2, CELL_Z - CELL_HS);   // back
+box(0.3, H, CELL_HS * 2, cellSteel, CELL_X - CELL_HS, H / 2, CELL_Z);   // left
+box(0.3, H, CELL_HS * 2, cellSteel, CELL_X + CELL_HS, H / 2, CELL_Z);   // right
+const frontPiece = (x0, x1, y0, y1) => cellParts.push(box(x1 - x0, y1 - y0, 0.3, cellSteel, (x0 + x1) / 2, (y0 + y1) / 2, cellFz));
+frontPiece(CELL_X - CELL_HS, CELL_X - 1.3, 0, H);      // left of window
+frontPiece(CELL_X + 1.3, CELL_X + CELL_HS, 0, H);      // right of window
+frontPiece(CELL_X - 1.3, CELL_X + 1.3, 4.5, H);        // above window
+frontPiece(CELL_X - 1.3, CELL_X + 1.3, 0, 1.0);        // below window
+const cellGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.5), new THREE.MeshStandardMaterial({
+  color: 0xbff4ff, transparent: true, opacity: 0.18, roughness: 0.05, depthWrite: false,
+}));
+cellGlass.position.set(CELL_X, 2.75, cellFz);
+scene.add(cellGlass);
+cellParts.push(cellGlass);
+// solid collision all round the cell, including the window, until it breaks
+for (let x = CELL_X - CELL_HS; x <= CELL_X + CELL_HS + 0.01; x += 0.5) {
+  cellFrontObs.push(obstacles.push([x, cellFz, 0.45, H]) - 1);
+  obstacles.push([x, CELL_Z - CELL_HS, 0.45, H]);
+}
+for (let z = CELL_Z - CELL_HS; z <= CELL_Z + CELL_HS + 0.01; z += 0.5) {
+  obstacles.push([CELL_X - CELL_HS, z, 0.45, H]);
+  obstacles.push([CELL_X + CELL_HS, z, 0.45, H]);
+}
+
+const cellBrute = makeMonsterBrute();
+cellBrute.scale.multiplyScalar(0.85);   // a little shorter, to fit the room
+cellBrute.position.set(CELL_X, 0, CELL_Z);
+scene.add(cellBrute);
+let cellState = 'caged', cellTimer = 0;
+const cellHead = new THREE.Vector3();
+function updateCell(dt, t) {
+  cellBrute.userData.animate?.(t);
+  if (cellState === 'caged') {
+    camera.getWorldPosition(cellHead);
+    if (Math.hypot(cellHead.x - CELL_X, cellHead.z - CELL_Z) < 6) {
+      cellState = 'breaking';
+      cellTimer = 0;
+      sfx.cellBreak();
+    }
+    return;
+  }
+  cellTimer += dt;
+  if (cellState === 'breaking') {
+    cellBrute.position.x = CELL_X + Math.sin(t * 60) * 0.06 * Math.min(1, cellTimer);   // shaking
+    if (cellTimer > 1.6) {
+      cellState = 'smashed';
+      cellBrute.position.x = CELL_X;
+      for (const i of cellFrontObs) obstacles[i][3] = -10;   // the front is open now
+      for (const part of cellParts) {
+        part.userData.vel = new THREE.Vector3((Math.random() - 0.5) * 2, 1 + Math.random() * 2.5, 2 + Math.random() * 3);
+      }
+    }
+    return;
+  }
+  // debris flies outward and falls
+  for (const part of cellParts) {
+    const v = part.userData.vel;
+    if (!v) continue;
+    part.position.addScaledVector(v, dt);
+    v.y -= 9 * dt;
+    if (part.position.y < 0.15) { part.position.y = 0.15; v.set(0, 0, 0); }
+  }
+  // the brute walks out of the cell
+  if (cellBrute.position.z < CELL_Z + CELL_HS + 1.5) cellBrute.position.z += dt * 2.5;
 }
 
 // Stairs up the hard left wall
@@ -809,7 +1209,7 @@ for (let i = 0; i < 8; i++) {
 }
 
 // Balcony, like the lobby's
-solidBox(-8.9, 8.9, UP - 0.2, UP, -21.05, -17.5);   // far side
+solidBox(-8.9, 8.9, UP - 0.2, UP, BR_FAR - 0.05, -17.5);   // far side, runs to the far wall
 solidBox(-8.9, -5.5, UP - 0.2, UP, -17.6, -12.9);  // left, where the stairs arrive
 solidBox(5.5, 8.9, UP - 0.2, UP, -17.6, -9.5);     // right side
 railing(-5.6, -5.5, -17.5, -12.9);
@@ -870,7 +1270,7 @@ function updateBlock2(dt, t) {
   blockBeacon.material.color.setHex(moving ? 0xffb020 : blockDoor.amount > 0.95 ? 0x35ff70 : 0xff3a30);
   blockBeacon.scale.setScalar(moving ? 1 + 0.4 * Math.sin(t * 14) : 1);
 }
-for (const [x, z] of [[-4.5, -19.2], [-2, -19.2], [3, -19.2], [7.5, -19.2]]) {
+for (const [x, z] of [[-4.5, -19.2], [-2, -19.2], [3, -19.2], [7.5, -19.2], [-5, -24], [5, -24], [-5, -28], [5, -28]]) {
   cyl(0.12, UP - 0.2, steel, x, (UP - 0.2) / 2, z);
   obstacles.push([x, z, 0.3, UP - 0.2]);
 }
@@ -1835,6 +2235,8 @@ function updateWorld(dt, t) {
     updateLevel(dt, t);
     updateDoor(dt);
     updateBlock2(dt, t);
+    updateHorror(t);
+    updateCell(dt, t);
     camera.getWorldPosition(head);
     if (inBeam(head) && rig.position.y > LIFT_TOP - 0.3) travel(enterSpace); // out of the top of the beam
   }
@@ -2069,13 +2471,18 @@ const sfx = {
     synth(open ? 330 : 660, open ? 660 : 330, 0.35, 0.07, 'triangle');
     synth(open ? 495 : 990, open ? 990 : 495, 0.35, 0.05, 'sine', 0.06);
   },
-  heavyDoor(open) { // servo whine, grinding rumble, then a clunk
-    noise(0.5, 0.3, 5000, 1500, 0, true);
-    noise(2.3, 0.4, 260, 70, 0.1, true);
-    synth(48, 36, 2.4, 0.3, 'sawtooth', 0.1, 420);
-    synth(240, open ? 760 : 300, 2.0, 0.05, 'sawtooth', 0.1, 2400);
-    impact(2.3, 0.45);
-    synth(open ? 440 : 880, open ? 880 : 440, 0.3, 0.06, 'triangle', 2.4);
+  heavyDoor(open) { // soft low rumble and a muffled clunk
+    noise(2.3, 0.12, 200, 60, 0.1, true);
+    synth(48, 40, 2.4, 0.12, 'sine', 0.1, 300);
+    impact(2.3, 0.2);
+  },
+  cellBreak() { // wall smashing, then a roar
+    impact(0, 0.7);
+    noise(1.2, 0.5, 900, 120, 0, true);
+    synth(70, 30, 1.4, 0.3, 'sawtooth', 0, 500);
+    impact(0.9, 0.5);
+    noise(0.4, 0.6, 3000, 300, 0.5, true);
+    synth(150, 55, 1.6, 0.16, 'sawtooth', 1.7, 900);
   },
   zap() { // hitting the ball
     impact(0, 0.55);
