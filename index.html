@@ -774,31 +774,20 @@ areas.push([-3 + M, 3 - M, START_Z + M, END - M]);
 
 // ---------- Big room behind the containment door ----------
 const BR_FRONT = -HALF - T;   // back wall, outer face
-const BR_FAR = -30.0;         // far wall, inner face (room lengthened)
+const BR_FAR = -42.0;         // far wall, inner face
+const BR_HALF = 13;           // half-width of the big room
 const BRZC = (BR_FRONT + BR_FAR) / 2, BRD = BR_FRONT - BR_FAR;
 const brWall = std(0x4a3232, { roughness: 0.9 });
 const brFloor = std(0x221a1a, { roughness: 0.85 });
 const brCeil = std(0x181212, { roughness: 1 });
-box(HALF * 2 + 2 * T, 0.2, BRD, brFloor, 0, -0.1, BRZC);
-box(HALF * 2 + 2 * T, 0.2, BRD, brCeil, 0, H + 0.1, BRZC);
-box(T, H, BRD, brWall, -HALF - T / 2, H / 2, BRZC);
-box(T, H, BRD, brWall, HALF + T / 2, H / 2, BRZC);
-const FX0 = -8.4, FX1 = -6.0, FTOP = 6.4, farZ = BR_FAR - T / 2; // doorway, starting at balcony height
-box(FX0 - (-HALF - T), H, T, wallMat, ((-HALF - T) + FX0) / 2, H / 2, farZ);
-box((HALF + T) - FX1, H, T, wallMat, (FX1 + HALF + T) / 2, H / 2, farZ);
-box(FX1 - FX0, UP, T, wallMat, (FX0 + FX1) / 2, UP / 2, farZ);
-box(FX1 - FX0, H - FTOP, T, wallMat, (FX0 + FX1) / 2, (H + FTOP) / 2, farZ);
-for (const x of [FX0 - 0.1, FX1 + 0.1]) box(0.2, FTOP - UP, 0.5, steel, x, (UP + FTOP) / 2, farZ);
-box(FX1 - FX0 + 0.4, 0.25, 0.5, steel, (FX0 + FX1) / 2, FTOP + 0.12, farZ);
-box(FX1 - FX0, 0.06, 0.06, glow(0x9ff6ff), (FX0 + FX1) / 2, FTOP - 0.05, farZ + 0.27);
+box(BR_HALF * 2 + 2 * T, 0.2, BRD, brFloor, 0, -0.1, BRZC);
+box(BR_HALF * 2 + 2 * T, 0.2, BRD, brCeil, 0, H + 0.1, BRZC);
+box(T, H, BRD, brWall, -BR_HALF - T / 2, H / 2, BRZC);
+box(T, H, BRD, brWall, BR_HALF + T / 2, H / 2, BRZC);
+for (const sd of [-1, 1]) box(BR_HALF - HALF, H, T, brWall, sd * (HALF + BR_HALF) / 2, H / 2, backZ); // lobby back wall, widened
+box(BR_HALF * 2 + 2 * T, H, T, brWall, 0, H / 2, BR_FAR - T / 2);   // solid far wall
 
-// the corridor beyond the doorway, leading to the next level
-solidBox(FX0, FX1, UP - 0.2, UP, BR_FAR - 2.5, BR_FAR, deck);
-box(FX1 - FX0 + 0.6, H, 0.3, wallMat, (FX0 + FX1) / 2, H / 2, BR_FAR - 2.65);
-mesh(new THREE.PlaneGeometry(1.8, 0.6), textSign('NEXT LEVEL', '#7dffa0'), (FX0 + FX1) / 2, 4.6, BR_FAR - 2.47);
-areas.push([FX0 + 0.3, FX1 - 0.3, BR_FAR - 2.3, BR_FAR + M]);
-
-for (const x of [-6, -2, 2, 6]) for (const z of [-11.5, -15.2, -18.6, -22.5, -26.5]) {
+for (const x of [-9, -3, 3, 9]) for (const z of [-11.5, -17, -22.5, -28, -33.5, -39]) {
   box(0.3, 0.08, 1.3, dark, x, H - 0.04, z);
   box(0.2, 0.04, 1.15, glow(0xff4a4a), x, H - 0.09, z);
 }
@@ -854,21 +843,21 @@ const decalMat = (kind) => new THREE.MeshStandardMaterial({
   depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
 });
 const bloodMat = decalMat('blood'), clawMat = decalMat('claw');
-for (const [z, y, kind] of [[-22, 1.7, 'blood'], [-26, 1.4, 'claw'], [-29, 1.8, 'blood']]) {
-  mesh(new THREE.PlaneGeometry(2.4, 2.6), kind === 'blood' ? bloodMat : clawMat, -HALF + 0.02, y, z).rotation.y = Math.PI / 2;
+for (const [z, y, kind] of [[-14, 1.7, 'blood'], [-22, 1.4, 'claw'], [-30, 1.8, 'blood'], [-36, 1.5, 'claw']]) {
+  mesh(new THREE.PlaneGeometry(2.4, 2.6), kind === 'blood' ? bloodMat : clawMat, -BR_HALF + 0.02, y, z).rotation.y = Math.PI / 2;
 }
-for (const [z, y, kind] of [[-12.5, 1.6, 'blood'], [-19.5, 1.6, 'claw'], [-24.5, 1.5, 'blood']]) {
-  mesh(new THREE.PlaneGeometry(2.4, 2.6), kind === 'blood' ? bloodMat : clawMat, HALF - 0.02, y, z).rotation.y = -Math.PI / 2;
+for (const [z, y, kind] of [[-16, 1.6, 'blood'], [-27, 1.6, 'claw'], [-33, 1.5, 'blood']]) {
+  mesh(new THREE.PlaneGeometry(2.4, 2.6), kind === 'blood' ? bloodMat : clawMat, BR_HALF - 0.02, y, z).rotation.y = -Math.PI / 2;
 }
 
 // Red emergency cages on the ceiling
 const redLamps = [];
-for (const z of [-13, -17, -21, -25, -29]) for (const x of [-6.5, 6.5]) {
+for (const z of [-13, -19, -25, -31, -37]) for (const x of [-9.5, 9.5]) {
   redLamps.push(mesh(new THREE.SphereGeometry(0.2, 16, 12), glow(0xff2a2a), x, H - 0.3, z));
 }
 
 // Chains hanging from the ceiling, with hooks
-for (const [x, z, len] of [[-3.5, -24.5, 3.4], [2.5, -28.5, 4.2], [4.5, -19.5, 3.0]]) {
+for (const [x, z, len] of [[-6, -22, 3.4], [7, -30, 4.2], [5, -16, 3.0], [-8, -34, 3.6]]) {
   const n = Math.round(len / 0.11);
   for (let k = 0; k < n; k++) {
     const link = mesh(new THREE.TorusGeometry(0.045, 0.012, 8, 16), steel, x, H - 0.12 - k * 0.11, z);
@@ -1106,67 +1095,129 @@ function makeBrute() {
     arms.push(a);
   }
 
-  // legs
-  for (const x of [-0.45, 0.45]) limb([[x, 1.3, 0, 0.36], [x, 0.7, 0.05, 0.3], [x, 0.2, 0.15, 0.32]], skin, g);
+  // legs, pivoting at the hips so they can run
+  const legs = [];
+  for (const x of [-0.45, 0.45]) {
+    const lg = new THREE.Group();
+    lg.position.set(x, 1.3, 0);
+    g.add(lg);
+    limb([[0, 0, 0, 0.36], [0, -0.6, 0.05, 0.3], [0, -1.1, 0.15, 0.32]], skin, lg);
+    legs.push(lg);
+  }
 
   g.scale.set(0.55, 1.55, 0.55); // much taller and lankier
   g.userData.animate = (t) => {
-    // sudden jerks now and then
-    const twitch = Math.pow(Math.max(0, Math.sin(t * 0.9 + 1.3)), 14);
-    headG.rotation.y = Math.sin(t * 0.45) * 0.7 + Math.sin(t * 0.13) * 0.2 + twitch * Math.sin(t * 40) * 0.12;
+    const run = g.userData.running ? 1 : 0;
+    const twitch = Math.pow(Math.max(0, Math.sin(t * 0.9 + 1.3)), 14) * (1 - run);
+    const f = run ? 9 : 1.5;
+    const stride = Math.sin(t * f);
+    headG.rotation.y = run ? stride * 0.2 : Math.sin(t * 0.45) * 0.7 + Math.sin(t * 0.13) * 0.2 + twitch * Math.sin(t * 40) * 0.12;
     headG.rotation.z = twitch * 0.15 * Math.sin(t * 23);
-    headG.rotation.x = 0.12 + Math.sin(t * 1.7) * 0.02;
-    upper.rotation.x = 0.22 + Math.sin(t * 1.1) * 0.02 + twitch * 0.05;
+    headG.rotation.x = (run ? 0.3 : 0.12) + Math.sin(t * 1.7) * 0.02;
+    upper.rotation.x = (run ? 0.55 : 0.22) + Math.sin(t * 1.1) * 0.02 + twitch * 0.05;
     arms.forEach((a, i) => {
-      a.rotation.x = Math.sin(t * 1.5 + i * Math.PI) * 0.15;
+      a.rotation.x = run ? Math.sin(t * f + i * Math.PI) * 0.9 - 0.4 : Math.sin(t * 1.5 + i * Math.PI) * 0.15;
       a.rotation.z = (i ? 1 : -1) * twitch * 0.2 * Math.sin(t * 30);
     });
+    legs.forEach((l, i) => { l.rotation.x = run ? Math.sin(t * f + i * Math.PI) * 0.7 : 0; });
   };
   return g;
 }
 
-
   return makeBrute;
 })();
 
-// ---------- Monster containment cell: the black brute breaks out when you come near ----------
-const cellSteel = std(0x3a4048, { metalness: 0.7, roughness: 0.4 });
-const CELL_X = -3, CELL_Z = -13.5, CELL_HS = 2.2;
-const cellFz = CELL_Z + CELL_HS;   // front wall, facing the door
-const cellParts = [];              // front wall pieces and glass that smash away
-const cellFrontObs = [];           // front wall obstacle indices, opened at breakout
-box(CELL_HS * 2, H, 0.3, cellSteel, CELL_X, H / 2, CELL_Z - CELL_HS);   // back
-box(0.3, H, CELL_HS * 2, cellSteel, CELL_X - CELL_HS, H / 2, CELL_Z);   // left
-box(0.3, H, CELL_HS * 2, cellSteel, CELL_X + CELL_HS, H / 2, CELL_Z);   // right
-const frontPiece = (x0, x1, y0, y1) => cellParts.push(box(x1 - x0, y1 - y0, 0.3, cellSteel, (x0 + x1) / 2, (y0 + y1) / 2, cellFz));
-frontPiece(CELL_X - CELL_HS, CELL_X - 1.3, 0, H);      // left of window
-frontPiece(CELL_X + 1.3, CELL_X + CELL_HS, 0, H);      // right of window
-frontPiece(CELL_X - 1.3, CELL_X + 1.3, 4.5, H);        // above window
-frontPiece(CELL_X - 1.3, CELL_X + 1.3, 0, 1.0);        // below window
-const cellGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.5), new THREE.MeshStandardMaterial({
+// ---------- Monster containment cell: heavy steel cell against the far wall ----------
+const cellSteel = std(0x3a4048, { metalness: 0.75, roughness: 0.4 });
+const cellDark = std(0x23272d, { metalness: 0.8, roughness: 0.35 });
+const cellBolt = std(0x7d858f, { metalness: 0.9, roughness: 0.3 });
+const CELL_X = 0, CELL_HS = 2.6, CELL_T = 0.6;
+const CELL_Z = BR_FAR + CELL_T + CELL_HS;   // back wall sits on the far wall
+const cellFz = CELL_Z + CELL_HS;            // inner face of the front wall, facing the room
+const cellParts = [];                       // front wall, window and sign: these smash away
+const cellFrontObs = [];                    // front obstacles, opened at breakout
+const cellFrontWall = (x0, x1, y0, y1) => { const m = box(x1 - x0, y1 - y0, CELL_T, cellSteel, (x0 + x1) / 2, (y0 + y1) / 2, cellFz + CELL_T / 2); cellParts.push(m); return m; };
+cellFrontWall(CELL_X - CELL_HS - CELL_T, CELL_X - 1.4, 0, H);   // left of window
+cellFrontWall(CELL_X + 1.4, CELL_X + CELL_HS + CELL_T, 0, H);   // right of window
+cellFrontWall(CELL_X - 1.4, CELL_X + 1.4, 4.6, H);              // above window
+cellFrontWall(CELL_X - 1.4, CELL_X + 1.4, 0, 1.0);              // below window
+for (const x of [CELL_X - 1.5, CELL_X + 1.5]) cellParts.push(box(0.3, 3.9, 0.5, cellDark, x, 2.85, cellFz + 0.2));
+cellParts.push(box(3.3, 0.3, 0.5, cellDark, CELL_X, 4.75, cellFz + 0.2));
+cellParts.push(box(3.3, 0.3, 0.5, cellDark, CELL_X, 0.9, cellFz + 0.2));
+cellParts.push(box(2.4, 0.22, 0.06, hazard, CELL_X, 0.55, cellFz + CELL_T + 0.04));   // hazard stripe
+cellParts.push(mesh(new THREE.PlaneGeometry(3.6, 0.8), textSign('CELL 07 - DANGER', '#ff4a3a'), CELL_X, 6.0, cellFz + CELL_T + 0.02));
+const cellGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 3.7), new THREE.MeshStandardMaterial({
   color: 0xbff4ff, transparent: true, opacity: 0.18, roughness: 0.05, depthWrite: false,
 }));
-cellGlass.position.set(CELL_X, 2.75, cellFz);
+cellGlass.position.set(CELL_X, 2.85, cellFz + 0.05);
 scene.add(cellGlass);
 cellParts.push(cellGlass);
-// solid collision all round the cell, including the window, until it breaks
-for (let x = CELL_X - CELL_HS; x <= CELL_X + CELL_HS + 0.01; x += 0.5) {
-  cellFrontObs.push(obstacles.push([x, cellFz, 0.45, H]) - 1);
-  obstacles.push([x, CELL_Z - CELL_HS, 0.45, H]);
+// heavy frame: back, sides and the rest of the front
+box(CELL_HS * 2 + CELL_T * 2, H, CELL_T, cellSteel, CELL_X, H / 2, CELL_Z - CELL_HS - CELL_T / 2);
+box(CELL_T, H, CELL_HS * 2 + CELL_T * 2, cellSteel, CELL_X - CELL_HS - CELL_T / 2, H / 2, CELL_Z);
+box(CELL_T, H, CELL_HS * 2 + CELL_T * 2, cellSteel, CELL_X + CELL_HS + CELL_T / 2, H / 2, CELL_Z);
+// inner detail: ribs, bands and bolts
+for (const k of [-2, -1, 0, 1, 2]) box(0.22, H - 0.6, 0.18, cellDark, CELL_X + k, H / 2 - 0.2, CELL_Z - CELL_HS + 0.09);
+for (const y of [1.6, 3.6, 5.6]) {
+  box(CELL_HS * 2, 0.22, 0.12, cellDark, CELL_X, y, CELL_Z - CELL_HS + 0.06);
+  box(0.12, 0.22, CELL_HS * 2, cellDark, CELL_X - CELL_HS + 0.06, y, CELL_Z);
+  box(0.12, 0.22, CELL_HS * 2, cellDark, CELL_X + CELL_HS - 0.06, y, CELL_Z);
+  for (const k of [-2, -1, 0, 1, 2]) {
+    mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 12), cellBolt, CELL_X + k, y, CELL_Z - CELL_HS + 0.14).rotation.x = Math.PI / 2;
+    mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 12), cellBolt, CELL_X - CELL_HS + 0.14, y, CELL_Z + k).rotation.z = Math.PI / 2;
+    mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 12), cellBolt, CELL_X + CELL_HS - 0.14, y, CELL_Z + k).rotation.z = Math.PI / 2;
+  }
 }
-for (let z = CELL_Z - CELL_HS; z <= CELL_Z + CELL_HS + 0.01; z += 0.5) {
-  obstacles.push([CELL_X - CELL_HS, z, 0.45, H]);
-  obstacles.push([CELL_X + CELL_HS, z, 0.45, H]);
+box(CELL_HS * 2 + 0.6, 0.12, CELL_HS * 2 + CELL_T * 2 + 0.6, cellDark, CELL_X, 0.06, CELL_Z);   // floor plate
+// control panel beside the cell, with a screen that turns red when it breaks
+const panelX = CELL_X + CELL_HS + CELL_T + 1.3, panelZ = cellFz + 0.9;
+box(0.9, 1.5, 0.35, cellDark, panelX, 1.3, panelZ);
+const cellScreen = glow(0x35ff70);
+mesh(new THREE.PlaneGeometry(0.6, 0.5), cellScreen, panelX, 1.6, panelZ + 0.19);
+obstacles.push([panelX, panelZ, 0.5, 2]);
+// red beacons on the top corners
+const cellBeacons = [-1, 1].map(sd => mesh(new THREE.SphereGeometry(0.22, 16, 12), glow(0xff2a2a), CELL_X + sd * (CELL_HS - 0.1), H - 0.5, cellFz + 0.3));
+// solid collision all round the cell, including the window, until it breaks
+for (let x = CELL_X - CELL_HS - CELL_T; x <= CELL_X + CELL_HS + CELL_T + 0.01; x += 0.5) {
+  cellFrontObs.push(obstacles.push([x, cellFz + CELL_T / 2, 0.45, H]) - 1);
+  obstacles.push([x, CELL_Z - CELL_HS - CELL_T / 2, 0.45, H]);
+}
+for (let z = CELL_Z - CELL_HS - CELL_T; z <= CELL_Z + CELL_HS + CELL_T + 0.01; z += 0.5) {
+  obstacles.push([CELL_X - CELL_HS - CELL_T / 2, z, 0.45, H]);
+  obstacles.push([CELL_X + CELL_HS + CELL_T / 2, z, 0.45, H]);
 }
 
 const cellBrute = makeMonsterBrute();
 cellBrute.scale.multiplyScalar(0.85);   // a little shorter, to fit the room
 cellBrute.position.set(CELL_X, 0, CELL_Z);
 scene.add(cellBrute);
-let cellState = 'caged', cellTimer = 0;
+
+let cellState = 'caged', cellTimer = 0, cellTarget = null, cellRetarget = 0;
 const cellHead = new THREE.Vector3();
+function moveTowards(obj, tx, tz, speed, dt) {
+  const dx = tx - obj.position.x, dz = tz - obj.position.z, d = Math.hypot(dx, dz);
+  if (d < 1e-4) return;
+  const step = Math.min(speed * dt, d);
+  obj.position.x += dx / d * step;
+  obj.position.z += dz / d * step;
+  const want = Math.atan2(dx, dz);
+  const diff = ((want - obj.rotation.y + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  obj.rotation.y += diff * Math.min(1, dt * 8);
+}
+function pickRoamTarget() {
+  for (let k = 0; k < 30; k++) {
+    const x = (Math.random() * 2 - 1) * (BR_HALF - 2.5);
+    const z = BR_FAR + 2.5 + Math.random() * (backZ - 2.5 - (BR_FAR + 2.5));
+    const nearCell = Math.abs(x - CELL_X) < CELL_HS + CELL_T + 2 && Math.abs(z - CELL_Z) < CELL_HS + CELL_T + 2;
+    if (!nearCell) return new THREE.Vector3(x, 0, z);
+  }
+  return new THREE.Vector3(0, 0, -20);
+}
 function updateCell(dt, t) {
   cellBrute.userData.animate?.(t);
+  const alarm = Math.sin(t * 6) > 0;
+  cellBeacons.forEach(b => b.material.color.setHex(cellState === 'caged' ? (alarm ? 0x991515 : 0x220505) : 0xff2a2a));
+  cellScreen.color.setHex(cellState === 'caged' ? 0x35ff70 : 0xff2a2a);
   if (cellState === 'caged') {
     camera.getWorldPosition(cellHead);
     if (Math.hypot(cellHead.x - CELL_X, cellHead.z - CELL_Z) < 6) {
@@ -1189,7 +1240,7 @@ function updateCell(dt, t) {
     }
     return;
   }
-  // debris flies outward and falls
+  // debris flies out and falls
   for (const part of cellParts) {
     const v = part.userData.vel;
     if (!v) continue;
@@ -1197,24 +1248,23 @@ function updateCell(dt, t) {
     v.y -= 9 * dt;
     if (part.position.y < 0.15) { part.position.y = 0.15; v.set(0, 0, 0); }
   }
-  // the brute walks out of the cell
-  if (cellBrute.position.z < CELL_Z + CELL_HS + 1.5) cellBrute.position.z += dt * 2.5;
+  if (cellState === 'smashed') {
+    // charges out through the front
+    cellBrute.userData.running = true;
+    moveTowards(cellBrute, CELL_X, cellFz + CELL_T + 3, 7, dt);
+    if (cellBrute.position.z > cellFz + CELL_T + 2.5) { cellState = 'free'; cellTarget = null; }
+    return;
+  }
+  // free: run around the room to test him
+  if (!cellTarget || cellRetarget <= 0 || Math.hypot(cellTarget.x - cellBrute.position.x, cellTarget.z - cellBrute.position.z) < 1) {
+    cellTarget = pickRoamTarget();
+    cellRetarget = 3 + Math.random() * 3;
+  }
+  cellRetarget -= dt;
+  cellBrute.userData.running = true;
+  moveTowards(cellBrute, cellTarget.x, cellTarget.z, 7, dt);
 }
 
-// Stairs up the hard left wall
-for (let i = 0; i < 8; i++) {
-  const h = (i + 1) * 0.4, zA = -9.8 - (i + 1) * 0.5, zB = -9.8 - i * 0.5;
-  solidBox(-8.9, -7.4, 0, h, zA - 0.03, zB + 0.03);
-  box(1.5, 0.03, 0.06, hazard, -8.15, h + 0.01, zB - 0.02);
-}
-
-// Balcony, like the lobby's
-solidBox(-8.9, 8.9, UP - 0.2, UP, BR_FAR - 0.05, -17.5);   // far side, runs to the far wall
-solidBox(-8.9, -5.5, UP - 0.2, UP, -17.6, -12.9);  // left, where the stairs arrive
-solidBox(5.5, 8.9, UP - 0.2, UP, -17.6, -9.5);     // right side
-railing(-5.6, -5.5, -17.5, -12.9);
-railing(-5.5, 5.5, -17.6, -17.5);
-railing(5.4, 5.5, -17.5, -9.5);
 
 // ---------- Containment door: heavy two-leaf slab in the back wall ----------
 const blkFace = std(0x656c75, { metalness: 0.6, roughness: 0.45 });
@@ -1256,7 +1306,7 @@ scene.add(blockLight);
 const blockBlocks = [-0.85, 0.85].map(x => { const o = [x, backZ, 0.9, H]; obstacles.push(o); return o; });
 const blockDoor = { amount: 0, open: false };
 areas.push([-BLK_W / 2 + M, BLK_W / 2 - M, backZ - 0.45, -HALF + M]); // through the door
-areas.push([-HALF + M, HALF - M, BR_FAR + M, backZ - 0.45]);          // the big room
+areas.push([-BR_HALF + M, BR_HALF - M, BR_FAR + M, backZ - 0.45]);          // the big room
 
 function updateBlock2(dt, t) {
   camera.getWorldPosition(head);
@@ -1269,10 +1319,6 @@ function updateBlock2(dt, t) {
   const moving = blockDoor.amount > 0.02 && blockDoor.amount < 0.98;
   blockBeacon.material.color.setHex(moving ? 0xffb020 : blockDoor.amount > 0.95 ? 0x35ff70 : 0xff3a30);
   blockBeacon.scale.setScalar(moving ? 1 + 0.4 * Math.sin(t * 14) : 1);
-}
-for (const [x, z] of [[-4.5, -19.2], [-2, -19.2], [3, -19.2], [7.5, -19.2], [-5, -24], [5, -24], [-5, -28], [5, -28]]) {
-  cyl(0.12, UP - 0.2, steel, x, (UP - 0.2) / 2, z);
-  obstacles.push([x, z, 0.3, UP - 0.2]);
 }
 
 function canStand(x, z, feet = 0) {
@@ -1576,7 +1622,7 @@ function moveBody(move) {
   const floor = ground(head.x, head.z);
   let ceiling = Math.abs(head.x) < HALF && Math.abs(head.z) < HALF ? H - 1.8 : 0.9;
   if (head.z > HALF + T) ceiling = 4; // open sky in level 2
-  if (head.z < -HALF - T && Math.abs(head.x) < HALF) ceiling = H - 1.8; // big room
+  if (head.z < -HALF - T && Math.abs(head.x) < BR_HALF) ceiling = H - 1.8; // big room
   for (const q of platforms) { // don't jump up through the balcony
     if (inside(q, head.x, head.z) && rig.position.y < q.y1 - 0.45) ceiling = Math.min(ceiling, q.y0 - 1.3);
   }
