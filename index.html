@@ -1092,6 +1092,10 @@ function makeBrute() {
     a.position.set(s * 0.75, 1.6, 0);
     upper.add(a);
     limb([[0, 0, 0, 0.32], [s * 0.1, -0.9, 0.05, 0.27], [s * 0.2, -1.8, 0.12, 0.24], [s * 0.25, -2.5, 0.2, 0.3]], skin, a);
+    const tip = new THREE.Object3D();   // marks the hand, so you can be held there
+    tip.position.set(s * 0.25, -2.5, 0.2);
+    a.add(tip);
+    if (s > 0) g.userData.tip = tip;
     arms.push(a);
   }
 
@@ -1113,13 +1117,14 @@ function makeBrute() {
     const stride = Math.sin(t * f);
     headG.rotation.y = g.userData.stare ? 0 : run ? stride * 0.2 : Math.sin(t * 0.45) * 0.7 + Math.sin(t * 0.13) * 0.2 + twitch * Math.sin(t * 40) * 0.12;
     headG.rotation.z = twitch * 0.15 * Math.sin(t * 23);
-    headG.rotation.x = (run ? 0.3 : 0.12) + Math.sin(t * 1.7) * 0.02;
+    headG.rotation.x = (run ? 0.3 : 0.12) + Math.sin(t * 1.7) * 0.02 - (g.userData.roar || 0) * 0.5;
     upper.rotation.x = (run ? 0.55 : 0.22) + Math.sin(t * 1.1) * 0.02 + twitch * 0.05;
     arms.forEach((a, i) => {
       a.rotation.x = run ? Math.sin(t * f + i * Math.PI) * 0.9 - 0.4 : Math.sin(t * 1.5 + i * Math.PI) * 0.15;
       a.rotation.z = (i ? 1 : -1) * twitch * 0.2 * Math.sin(t * 30);
     });
     legs.forEach((l, i) => { l.rotation.x = run ? Math.sin(t * f + i * Math.PI) * 0.7 : 0; });
+    if (g.userData.armPose !== undefined) { arms[1].rotation.x = g.userData.armPose; arms[1].scale.set(1, g.userData.armScale ?? 1, 1); }
   };
   return g;
 }
@@ -1348,6 +1353,19 @@ const SPAWN = { x: 0, z: 6 };
 let scareT = -1, scareThrow = null, scareFadeIn = 0, scareChomp = -1;
 const smooth = (u) => { u = Math.min(1, Math.max(0, u)); return u * u * (3 - 2 * u); };
 let slamDone = -1;
+let cellRoared = false, punchDone = -1, glassGone = false;
+function spawnChips(x, y, z) {   // little glass pieces flying off each punch
+  for (let i = 0; i < 8; i++) {
+    const r = Math.random;
+    const sc = 0.08 + r() * 0.12;
+    const m = new THREE.Mesh(shardGeos[i % shardGeos.length], shardGlass);
+    m.scale.set(sc, sc * 0.4, sc * 0.8);
+    m.position.set(x + (r() - 0.5) * 0.4, y + (r() - 0.5) * 0.4, z);
+    m.rotation.set(r() * 6, r() * 6, r() * 6);
+    scene.add(m);
+    cellDebris.push({ m, life: 0, rest: false, vel: { x: (r() - 0.5) * 2, y: 0.5 + r() * 2, z: 1.5 + r() * 2.5 }, ang: { x: (r() - 0.5) * 12, y: (r() - 0.5) * 12, z: (r() - 0.5) * 12 } });
+  }
+}
 const scareDecals = [];
 function startScare() {
   scareT = 0;
@@ -1392,39 +1410,56 @@ function updateScare(dt, t) {
   cam.getWorldDirection(vd);
   scareOverlay.position.copy(vp).addScaledVector(vd, 0.3);
   cam.getWorldQuaternion(scareOverlay.quaternion);
-  // he holds you in front of his face, looking at you
-  const hx = b.position.x + Math.sin(b.rotation.y) * 0.6;
-  const hz = b.position.z + Math.cos(b.rotation.y) * 0.6;
-  let y = 0;
-  if (scareT < 1.2) {
-    y = 2.3 * smooth(scareT / 1.2);                    // lifts you up to face level
+  // he holds you at the end of his arm, so you can see his whole body
+  const b2 = cellBrute;
+  const idle = scareT < 1.2 ? 1 : 0;
+  let pose = 0, armS = 1, y0 = 0;
+  if (scareT < 1.2) {                                  // reaches out and lifts you
+    const k = smooth(scareT / 1.2);
+    pose = -1.3 * k; armS = 1 + 1.2 * k;
   } else if (scareT < 7.6) {
     const idx = Math.floor((scareT - 1.2) / 1.6), local = (scareT - 1.2) - idx * 1.6;
-    const y0 = idx === 0 ? 2.3 : 0;
-    if (local < 0.5) y = y0 + (5 - y0) * smooth(local / 0.5);   // raises you high
-    else if (local < 0.62) { const f = (local - 0.5) / 0.12; y = 5 * (1 - f * f); }  // slams down
-    else y = 0;
-    if (local >= 0.62 && slamDone < idx) { slamDone = idx; slamAt(hx, hz); }
-  } else if (scareT < 8.2) {                           // lets you fall, and steps back
-    y = 0;
-    scareOverlay.visible = true;
-    scareMat.opacity = Math.min(1, (scareT - 7.6) / 0.6);
-  } else {                                             // back at the start
+    if (local < 0.5) {                                 // raises you overhead
+      const from = idx === 0 ? -1.3 : 0.1, fromS = idx === 0 ? 2.2 : 1;
+      pose = from + (-1.9 - from) * smooth(local / 0.5);
+      armS = fromS + (1 - fromS) * smooth(local / 0.5);
+    } else if (local < 0.62) {                          // slams you down
+      const f = (local - 0.5) / 0.12;
+      pose = -1.9 + (0.1 + 1.9) * f * f;
+      armS = 1;
+      if (slamDone < idx) { slamDone = idx; const tp0 = new THREE.Vector3(); b2.userData.tip.getWorldPosition(tp0); slamAt(tp0.x, tp0.z); }
+    } else { pose = 0.1; armS = 1; }
+  } else {                                             // lowers you down and lets you go
+    pose = 0.1 * (1 - smooth((scareT - 7.6) / 0.6)); armS = 1;
+    scareMat.opacity = Math.min(1, (scareT - 7.6) / 0.6);   // fade to black
+  }
+  b2.userData.armPose = pose;
+  b2.userData.armScale = armS;
+  b2.userData.stare = true;
+  b2.userData.tip.updateWorldMatrix(true, false);
+  const tipPos = new THREE.Vector3();
+  b2.userData.tip.getWorldPosition(tipPos);
+  if (scareT < 7.6) {
+    rig.position.set(tipPos.x, Math.max(0, tipPos.y - 0.9), tipPos.z);
+    rig.rotation.y = 0;
+  } else if (scareT < 8.2) {
+    rig.position.set(tipPos.x, 0, tipPos.z);
+  } else {
     rig.position.set(SPAWN.x, 0, SPAWN.z);
     rig.rotation.y = 0;
     for (const d of scareDecals) scene.remove(d);
     scareDecals.length = 0;
+    b2.userData.armPose = undefined;
+    b2.userData.armScale = 1;
+    b2.userData.roar = 0;
     const far = pickRoamTarget();
-    b.position.set(far.x, 0, far.z);
-    b.userData.stare = false;
+    b2.position.set(far.x, 0, far.z);
+    b2.userData.stare = false;
     cellState = 'free';
     cellTarget = null;
     scareT = -1;
     scareFadeIn = 0.8;
-    return;
   }
-  rig.position.set(hx, y, hz);
-  rig.rotation.y = 0;
 }
 
 function updateCell(dt, t) {
@@ -1438,7 +1473,6 @@ function updateCell(dt, t) {
     scareMat.opacity = Math.max(0, scareFadeIn / 0.8);
     scareOverlay.visible = scareFadeIn > 0;
   }
-  if (cellState === 'breaking') crackMat.opacity = Math.min(1, cellTimer / 1.2);
   const alarm = Math.sin(t * 6) > 0;
   cellBeacons.forEach(b => b.material.color.setHex(cellState === 'caged' ? (alarm ? 0x991515 : 0x220505) : 0xff2a2a));
   cellScreen.color.setHex(cellState === 'caged' ? 0x35ff70 : 0xff2a2a);
@@ -1453,10 +1487,41 @@ function updateCell(dt, t) {
   }
   cellTimer += dt;
   if (cellState === 'breaking') {
-    cellBrute.position.x = CELL_X + Math.sin(t * 60) * 0.06 * Math.min(1, cellTimer);   // shaking
-    if (cellTimer > 1.6) {
+    const b = cellBrute;
+    const frontZ = cellFz - 1.4;   // close enough that his fist reaches the glass
+    b.position.x = CELL_X;
+    b.position.z = CELL_Z + (frontZ - CELL_Z) * smooth(cellTimer / 0.8);
+    b.rotation.y = 0;
+    b.userData.roar = smooth(cellTimer / 0.6);   // roaring the whole time
+    if (cellTimer > 0.3 && !cellRoared) { cellRoared = true; sfx.roar(); }
+    // punches: each one swings the arm forward into the glass
+    const punchIdx = Math.floor((cellTimer - 1.0) / 0.9), local = (cellTimer - 1.0) - punchIdx * 0.9;
+    if (cellTimer >= 1.0 && punchIdx < 5 && local < 0.5) {
+      const reach = local < 0.2 ? smooth(local / 0.2) : 1 - smooth((local - 0.2) / 0.3);
+      b.userData.armPose = -0.2 - 1.25 * reach;
+      b.userData.armScale = 1;
+      if (local >= 0.2 && punchDone < punchIdx) {   // the hit
+        punchDone = punchIdx;
+        sfx.punch();
+        if (punchIdx % 2 === 1) sfx.roar();
+        crackMat.opacity = (punchIdx + 1) / 5;
+        spawnChips(CELL_X + (Math.random() - 0.5) * 2.2, 1.6 + Math.random() * 2.4, cellFz + 0.1);
+      }
+    } else {
+      b.userData.armPose = -0.2;
+      b.userData.armScale = 1;
+    }
+    if (cellTimer > 5.0 && !glassGone) {   // the glass goes
+      glassGone = true;
+      cellGlass.visible = false;
+      spawnShards(cellGlass);
+      spawnPuff(CELL_X, 2.8, cellFz + 0.1, 60, 0xbff4ff, 0.25, 1.2, 2, true);
+      crackPlane.visible = false;
+    }
+    if (cellTimer > 6.0) {             // then the frame gives way and he steps out
       cellState = 'smashed';
-      cellBrute.position.x = CELL_X;
+      b.userData.roar = 0;
+      b.userData.armPose = undefined;
       for (const i of cellFrontObs) obstacles[i][3] = -10;   // the front is open now
       shatterCell();
     }
@@ -2760,6 +2825,14 @@ const sfx = {
     impact(0, 1.0);
     noise(0.9, 0.7, 600, 80, 0, true);
     synth(60, 25, 1.0, 0.35, 'sawtooth', 0, 300);
+  },
+  roar() { // a deep roar
+    synth(110, 55, 1.6, 0.22, 'sawtooth', 0, 700);
+    noise(1.2, 0.25, 300, 120, 0, true);
+  },
+  punch() { // a heavy hit on glass
+    impact(0, 0.8);
+    noise(0.25, 0.6, 800, 100, 0, false);
   },
   throwWhoosh() {
     noise(0.8, 0.4, 400, 2000, 0, true);
