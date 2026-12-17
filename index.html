@@ -1194,6 +1194,131 @@ scene.add(cellBrute);
 
 let cellState = 'caged', cellTimer = 0, cellTarget = null, cellRetarget = 0;
 const cellHead = new THREE.Vector3();
+// ---------- Realistic breakage: irregular shards, dust, sparks and cracks ----------
+const shardSteel = new THREE.MeshStandardMaterial({ color: 0x4a5058, metalness: 0.8, roughness: 0.45, flatShading: true });
+const shardGlass = new THREE.MeshStandardMaterial({ color: 0xbff4ff, transparent: true, opacity: 0.45, roughness: 0.05, flatShading: true, depthWrite: false });
+const shardGeos = Array.from({ length: 6 }, () => {
+  const g = new THREE.DodecahedronGeometry(1, 0);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + (Math.random() - 0.5) * 0.4, p.getY(i) + (Math.random() - 0.5) * 0.4, p.getZ(i) + (Math.random() - 0.5) * 0.4);
+  g.computeVertexNormals();
+  return g;
+});
+const cellDebris = [], cellPuffs = [];
+function crackTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const x = c.getContext('2d');
+  let seed = 5;
+  const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  x.strokeStyle = 'rgba(12,12,15,0.92)';
+  x.lineCap = 'round';
+  for (let b = 0; b < 18; b++) {
+    let px = 256, py = 256, ang = r() * Math.PI * 2;
+    x.lineWidth = 1.5 + r() * 2.5;
+    x.beginPath();
+    x.moveTo(px, py);
+    for (let k = 0; k < 9; k++) {
+      ang += (r() - 0.5) * 0.9;
+      const len = 25 + r() * 35;
+      px += Math.cos(ang) * len; py += Math.sin(ang) * len;
+      x.lineTo(px, py);
+    }
+    x.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const crackMat = new THREE.MeshStandardMaterial({ map: crackTexture(), transparent: true, opacity: 0, depthWrite: false, roughness: 0.6 });
+const crackPlane = mesh(new THREE.PlaneGeometry(4.6, 4.2), crackMat, CELL_X, 3.0, cellFz + CELL_T + 0.04);
+
+function spawnShards(part) {
+  const bb = new THREE.Box3().setFromObject(part);
+  const size = bb.getSize(new THREE.Vector3()), center = bb.getCenter(new THREE.Vector3());
+  const isGlass = part === cellGlass;
+  const n = isGlass ? 45 : Math.min(36, Math.max(6, Math.round((size.x + size.y + size.z) * 5)));
+  for (let i = 0; i < n; i++) {
+    const r = Math.random;
+    const sc = isGlass ? 0.08 + r() * 0.2 : 0.14 + r() * 0.4;
+    const m = new THREE.Mesh(shardGeos[i % shardGeos.length], isGlass ? shardGlass : shardSteel);
+    m.scale.set(sc, sc * (0.25 + r() * 0.4), sc * (0.6 + r() * 0.5));
+    m.position.set(center.x + (r() - 0.5) * size.x, center.y + (r() - 0.5) * size.y, center.z + (r() - 0.5) * Math.max(size.z, 0.2));
+    m.rotation.set(r() * 6, r() * 6, r() * 6);
+    scene.add(m);
+    const ox = center.x - CELL_X, oz = center.z - CELL_Z, len = Math.hypot(ox, oz) || 1;
+    const sp = 2.5 + r() * 4.5;
+    cellDebris.push({
+      m, life: 0, rest: false,
+      vel: { x: ox / len * sp + (r() - 0.5) * 2, y: 1.5 + r() * 3.5, z: oz / len * sp + (r() - 0.5) * 2 },
+      ang: { x: (r() - 0.5) * 12, y: (r() - 0.5) * 12, z: (r() - 0.5) * 12 },
+    });
+  }
+}
+function updateDebris(dt) {
+  for (let i = cellDebris.length - 1; i >= 0; i--) {
+    const d = cellDebris[i];
+    d.life += dt;
+    if (!d.rest) {
+      const m = d.m, v = d.vel;
+      v.y -= 9.8 * dt;
+      m.position.x += v.x * dt; m.position.y += v.y * dt; m.position.z += v.z * dt;
+      m.rotation.x += d.ang.x * dt; m.rotation.y += d.ang.y * dt; m.rotation.z += d.ang.z * dt;
+      if (m.position.y < 0.08) {
+        m.position.y = 0.08;
+        if (Math.abs(v.y) > 1.2) {   // bounce, losing energy each time
+          v.y = -v.y * 0.35; v.x *= 0.6; v.z *= 0.6;
+          d.ang.x *= 0.5; d.ang.y *= 0.5; d.ang.z *= 0.5;
+        } else {
+          v.x = v.y = v.z = 0; d.rest = true;
+        }
+      }
+    }
+    if (d.life > 16) { scene.remove(d.m); cellDebris.splice(i, 1); }
+  }
+}
+function spawnPuff(x, y, z, count, color, size, life, speed, gravity) {
+  const pos = new Float32Array(count * 3), vel = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    pos[i * 3] = x + (Math.random() - 0.5) * 0.8;
+    pos[i * 3 + 1] = y + (Math.random() - 0.5) * 0.8;
+    pos[i * 3 + 2] = z + (Math.random() - 0.5) * 0.8;
+    const a = Math.random() * Math.PI * 2, sp = speed * (0.3 + Math.random() * 0.7);
+    vel[i * 3] = Math.cos(a) * sp;
+    vel[i * 3 + 1] = (0.2 + Math.random() * 0.6) * speed * 0.5;
+    vel[i * 3 + 2] = Math.sin(a) * sp;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color, size, transparent: true, opacity: 0.85, depthWrite: false }));
+  scene.add(pts);
+  cellPuffs.push({ pts, pos, vel, life: 0, max: life, gravity });
+}
+function updatePuffs(dt) {
+  for (let i = cellPuffs.length - 1; i >= 0; i--) {
+    const p = cellPuffs[i];
+    p.life += dt;
+    const drag = Math.max(0, 1 - 1.6 * dt);
+    for (let k = 0; k < p.vel.length; k++) p.vel[k] *= drag;
+    if (p.gravity) for (let k = 1; k < p.vel.length; k += 3) p.vel[k] -= 9.8 * dt;
+    for (let k = 0; k < p.pos.length; k++) p.pos[k] += p.vel[k] * dt;
+    for (let k = 1; k < p.pos.length; k += 3) if (p.pos[k] < 0.05) { p.pos[k] = 0.05; p.vel[k] = 0; }
+    p.pts.geometry.attributes.position.needsUpdate = true;
+    p.pts.material.opacity = 0.85 * Math.max(0, 1 - p.life / p.max);
+    if (p.life > p.max) { scene.remove(p.pts); cellPuffs.splice(i, 1); }
+  }
+}
+function shatterCell() {
+  crackPlane.visible = false;
+  for (const part of cellParts) {
+    if (part.visible === false) continue;
+    part.visible = false;   // the whole piece is replaced by shards
+    spawnShards(part);
+  }
+  spawnPuff(CELL_X, 2.2, cellFz + CELL_T, 260, 0xa8a090, 0.8, 4.5, 1.2, false);   // dust cloud
+  spawnPuff(CELL_X, 1.6, cellFz + CELL_T, 90, 0xffb050, 0.12, 0.9, 7, true);     // sparks
+}
+
 function moveTowards(obj, tx, tz, speed, dt) {
   const dx = tx - obj.position.x, dz = tz - obj.position.z, d = Math.hypot(dx, dz);
   if (d < 1e-4) return;
@@ -1215,6 +1340,9 @@ function pickRoamTarget() {
 }
 function updateCell(dt, t) {
   cellBrute.userData.animate?.(t);
+  updateDebris(dt);
+  updatePuffs(dt);
+  if (cellState === 'breaking') crackMat.opacity = Math.min(1, cellTimer / 1.2);
   const alarm = Math.sin(t * 6) > 0;
   cellBeacons.forEach(b => b.material.color.setHex(cellState === 'caged' ? (alarm ? 0x991515 : 0x220505) : 0xff2a2a));
   cellScreen.color.setHex(cellState === 'caged' ? 0x35ff70 : 0xff2a2a);
@@ -1234,19 +1362,9 @@ function updateCell(dt, t) {
       cellState = 'smashed';
       cellBrute.position.x = CELL_X;
       for (const i of cellFrontObs) obstacles[i][3] = -10;   // the front is open now
-      for (const part of cellParts) {
-        part.userData.vel = new THREE.Vector3((Math.random() - 0.5) * 2, 1 + Math.random() * 2.5, 2 + Math.random() * 3);
-      }
+      shatterCell();
     }
     return;
-  }
-  // debris flies out and falls
-  for (const part of cellParts) {
-    const v = part.userData.vel;
-    if (!v) continue;
-    part.position.addScaledVector(v, dt);
-    v.y -= 9 * dt;
-    if (part.position.y < 0.15) { part.position.y = 0.15; v.set(0, 0, 0); }
   }
   if (cellState === 'smashed') {
     // charges out through the front
