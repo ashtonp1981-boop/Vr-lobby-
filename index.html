@@ -654,6 +654,15 @@ for (const x of [hangX0 + 3, hangMX, hangX1 - 3]) for (const z of [-6, -2, 2, 6]
 }
 cyl(0.08, 14, steel, hangMX, H - 0.25, 0).rotation.x = Math.PI / 2;   // exposed pipe across the ceiling
 
+let inBigRoom = false;
+function updateEerie() {
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldPosition(head);
+  const now = head.z < -HALF - T && head.z > BR_FAR && Math.abs(head.x) < BR_HALF;
+  if (now && !inBigRoom) sfx.eerie();
+  inBigRoom = now;
+}
+
 function updateHangout(t) {
   const step = Math.floor(t * 1.5);
   hangStrips.forEach((m, i) => m.color.setHex(HANG_HEX[(i + step) % HANG_HEX.length]));
@@ -1747,7 +1756,7 @@ function updateCell(dt, t) {
     b.position.z = CELL_Z + (frontZ - CELL_Z) * walkK;
     b.rotation.y = 0;
     b.userData.roar = walkK;   // roaring the whole time
-    if (cellTimer > 0.3 && !cellRoared) { cellRoared = true; sfx.roar(); }
+    if (cellTimer > 0.3 && !cellRoared) { cellRoared = true; sfx.bruteRoar(); }
     // six different attacks, one per second: punch, other punch, double slam, headbutt, claw drag, big strike
     const ai = Math.floor((cellTimer - 1.0) / 1.0), u = (cellTimer - 1.0) - ai;
     let R = -0.2, L = -0.2, head = 0, lean = 0, lunge = 0, hitU = 2;
@@ -1767,7 +1776,7 @@ function updateCell(dt, t) {
     if (ai < 6 && cellTimer >= 1.0 && u >= hitU && cellHitDone < ai) {   // the hit
       cellHitDone = ai;
       sfx.punch();
-      if (ai % 2 === 1) sfx.roar();
+      if (ai % 2 === 1) sfx.bruteRoar();
       crackMat.opacity = (ai + 1) / 6;
       for (let k = 0; k < 2; k++) spawnChips(CELL_X + (Math.random() - 0.5) * 2.6, 1.4 + Math.random() * 2.8, cellFz + 0.1);
     }
@@ -2048,6 +2057,37 @@ for (const [x, z] of [[-2.5, -6.5], [2.5, 6.5], [-6.5, 2.5]]) {
 }
 mesh(new THREE.PlaneGeometry(1.6, 0.5), textSign('ZONE A', '#ffd23b'), -HALF + 0.02, 1.9, -5.5).rotation.y = Math.PI / 2;
 mesh(new THREE.PlaneGeometry(1.6, 0.5), textSign('ZONE B', '#ffd23b'), HALF - 0.02, 1.9, 5.5).rotation.y = -Math.PI / 2;
+
+// ---------- More pipe and wall detail (lobby only) ----------
+const dt2Pipe = std(0x5a6068, { metalness: 0.7, roughness: 0.35 });
+const dt2Red = std(0xb8242c, { roughness: 0.5 });
+const dt2Lit = [0x35ff70, 0xff3a30, 0xffb020];
+// A pipe run along a wall, with flanges every 4.5 m and red valves
+function dt2Run(axis, from, to, p, y) {
+  const mid = (from + to) / 2, len = to - from, rotKey = axis === 'x' ? 'z' : 'x';
+  const runX = axis === 'x' ? mid : p, runZ = axis === 'x' ? p : mid;
+  mesh(new THREE.CylinderGeometry(0.06, 0.06, len, 16), dt2Pipe, runX, y, runZ)[`rotation`][rotKey] = Math.PI / 2;
+  let k = 0;
+  for (let c = from + 0.6; c < to - 0.3; c += 4.5, k++) {
+    const fx = axis === 'x' ? c : p, fz = axis === 'x' ? p : c;
+    mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 20), dt2Pipe, fx, y, fz)[`rotation`][rotKey] = Math.PI / 2;
+    if (k % 2 === 1) box(0.14, 0.14, 0.14, dt2Red, fx, y + 0.12, fz);
+  }
+}
+dt2Run('z', -HALF + 0.4, LZ - 2.2, -HALF + 0.15, 2.5); dt2Run('z', LZ + 2.2, HALF - 0.4, -HALF + 0.15, 2.5);   // west wall
+dt2Run('z', -HALF + 0.4, -2.6, HALF - 0.15, 2.5);  dt2Run('z', 2.6, HALF - 0.4, HALF - 0.15, 2.5);           // east wall
+dt2Run('x', -HALF + 0.4, -2.8, -HALF + 0.15, 2.5); dt2Run('x', 2.8, HALF - 0.4, -HALF + 0.15, 2.5);          // north wall
+dt2Run('x', -HALF + 0.4, -2.8, HALF - 0.15, 2.5);  dt2Run('x', 2.8, HALF - 0.4, HALF - 0.15, 2.5);           // south wall
+// Junction boxes with little status lights
+let dt2Count = 0;
+for (const z of [-6, 6]) {
+  box(0.12, 0.5, 0.4, dark, -HALF + 0.07, 1.6, z);
+  mesh(new THREE.PlaneGeometry(0.08, 0.08), glow(dt2Lit[dt2Count++ % 3]), -HALF + 0.135, 1.75, z).rotation.y = Math.PI / 2;
+}
+for (const z of [-6, 6]) {
+  box(0.12, 0.5, 0.4, dark, HALF - 0.07, 1.6, z);
+  mesh(new THREE.PlaneGeometry(0.08, 0.08), glow(dt2Lit[dt2Count++ % 3]), HALF - 0.135, 1.75, z).rotation.y = -Math.PI / 2;
+}
 
 scene.traverse(o => {
   if (!o.isMesh || !o.material.isMeshStandardMaterial) return;
@@ -2947,6 +2987,7 @@ function updateWorld(dt, t) {
     updateSecret(dt);
     updateHangout(t);
     updateStream(dt, t);
+    updateEerie();
     updateHorror(t);
     updateCell(dt, t);
     camera.getWorldPosition(head);
@@ -3202,6 +3243,43 @@ const sfx = {
     impact(0, 1.0);
     noise(0.9, 0.7, 600, 80, 0, true);
     synth(60, 25, 1.0, 0.35, 'sawtooth', 0, 300);
+  },
+  bruteRoar() { // a distorted, growling roar with a wobble in it
+    if (!actx) return;
+    const t0 = actx.currentTime;
+    const shaper = actx.createWaveShaper();
+    const n = 1024, curve = new Float32Array(n), amt = 70;
+    for (let i = 0; i < n; i++) { const x = i * 2 / n - 1; curve[i] = (Math.PI + amt) * x / (Math.PI + amt * Math.abs(x)); }
+    shaper.curve = curve; shaper.oversample = '4x';
+    const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 950; lp.Q.value = 4;
+    const out = actx.createGain(); out.gain.value = 0.2;
+    shaper.connect(lp).connect(out); out.connect(master); out.connect(fx);
+    for (const f of [72, 74.5, 36]) {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f, t0); o.frequency.exponentialRampToValueAtTime(f * 0.6, t0 + 2.0);
+      const lfo = actx.createOscillator(), lg = actx.createGain();
+      lfo.frequency.value = 7; lg.gain.value = 9;
+      lfo.connect(lg).connect(o.frequency);
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.6, t0 + 0.2); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.2);
+      o.connect(g).connect(shaper);
+      o.start(t0); lfo.start(t0); o.stop(t0 + 2.3); lfo.stop(t0 + 2.3);
+    }
+    noise(1.6, 0.25, 500, 90, 0, true);   // rasp
+  },
+  eerie() { // a creepy swell when you walk into the big room
+    if (!actx) return;
+    const t0 = actx.currentTime;
+    const pad = actx.createGain();
+    pad.gain.setValueAtTime(0.0001, t0); pad.gain.exponentialRampToValueAtTime(0.16, t0 + 1.8); pad.gain.exponentialRampToValueAtTime(0.0001, t0 + 5);
+    pad.connect(master); pad.connect(fx);
+    for (const f of [55, 58.3, 82.4, 110.6]) {
+      const o = actx.createOscillator();
+      o.type = 'sine'; o.frequency.setValueAtTime(f, t0); o.frequency.linearRampToValueAtTime(f * 0.97, t0 + 5);
+      o.connect(pad); o.start(t0); o.stop(t0 + 5.1);
+    }
+    synth(900, 300, 3.5, 0.05, 'sine', 0.4, 3000);   // a thin whine that slides down
+    noise(2.5, 0.12, 2200, 400, 1.2, true);          // a creak
   },
   roar() { // a deep roar
     synth(110, 55, 1.6, 0.22, 'sawtooth', 0, 700);
