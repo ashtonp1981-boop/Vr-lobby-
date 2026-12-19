@@ -98,10 +98,10 @@ function speckle(g, s, base, count) {
 }
 
 // ---------- Materials ----------
-const wallMat = std(0xffffff, { map: canvasTexture(512, (g, s) => speckle(g, s, '#b9bcbc', 5000), 3, 2) });
+const wallMat = std(0xffffff, { map: canvasTexture(512, (g, s) => speckle(g, s, '#e2e8ec', 5000), 3, 2) });
 const floorMat = std(0xffffff, { map: canvasTexture(512, (g, s) => {
-  speckle(g, s, '#70747a', 7000);
-  g.strokeStyle = '#3d4046';
+  speckle(g, s, '#aab3bb', 7000);
+  g.strokeStyle = '#6e7780';
   g.lineWidth = 3;
   for (let i = 0; i <= 512; i += 128) {
     g.strokeRect(i, 0, 0.1, 512);
@@ -111,7 +111,7 @@ const floorMat = std(0xffffff, { map: canvasTexture(512, (g, s) => {
 const grimeBump = canvasTexture(512, (g, s) => speckle(g, s, '#808080', 9000), 3, 3);
 wallMat.bumpMap = grimeBump; wallMat.bumpScale = 1.5; wallMat.needsUpdate = true;
 floorMat.bumpMap = grimeBump; floorMat.bumpScale = 2; floorMat.needsUpdate = true;
-const ceilMat = std(0x9a9da0, { bumpMap: grimeBump, bumpScale: 1.2 });
+const ceilMat = std(0xdbe2e8, { bumpMap: grimeBump, bumpScale: 1.2 });
 const steel = std(0x4a4d52, { metalness: 0.5, roughness: 0.55 });
 const dark = std(0x1c1e22, { metalness: 0.4, roughness: 0.6 });
 const rust = std(0x6b4434, { metalness: 0.45, roughness: 0.65 });
@@ -146,7 +146,10 @@ for (const [from, to] of [[-HALF, LZ - DW / 2], [LZ + DW / 2, HALF]]) {
   box(T, H, to - from, wallMat, -HALF - T / 2, H / 2, (from + to) / 2);
 }
 box(T, H - 2.8, DW, wallMat, -HALF - T / 2, (H + 2.8) / 2, LZ);
-box(T, H, HALF * 2, wallMat, HALF + T / 2, H / 2, 0);
+const HDOOR_HW = 2.2, HDOOR_TOP = 2.8;   // doorway into the social deck
+box(T, H, HALF - HDOOR_HW, wallMat, HALF + T / 2, H / 2, (HALF + HDOOR_HW) / 2);
+box(T, H, HALF - HDOOR_HW, wallMat, HALF + T / 2, H / 2, -(HALF + HDOOR_HW) / 2);
+box(T, H - HDOOR_TOP, HDOOR_HW * 2, wallMat, HALF + T / 2, (H + HDOOR_TOP) / 2, 0);
 const GATE_W = 3, GATE_H = 2.8;
 for (const d of [-1, 1]) box(HALF - GATE_W / 2, H, T, wallMat, d * (HALF + GATE_W / 2) / 2, H / 2, HALF + T / 2);
 box(GATE_W, H - GATE_H, T, wallMat, 0, (H + GATE_H) / 2, HALF + T / 2);
@@ -193,7 +196,7 @@ for (const x of [-6.5, -2, 2.8, 7]) {
   }
 }
 for (const [x, z] of [[-4.5, -4], [4.5, -4], [-4.5, 4], [4.5, 4]]) {
-  const l = new THREE.PointLight(0xdcecff, 28, 15, 2);
+  const l = new THREE.PointLight(0xeaf4ff, 40, 15, 2);
   l.position.set(x, H - 0.6, z);
   scene.add(l);
 }
@@ -257,6 +260,7 @@ for (const y of [1.2, 2.5, 3.8]) halo(0x55ddff, 3, 0, y, RZ, 0.22);
 const coreLight = new THREE.PointLight(0x55ddff, 14, 10, 2);
 coreLight.position.set(0, 2.4, RZ + 1.1);
 scene.add(coreLight);
+
 
 // Consoles facing outwards around the reactor
 for (const a of [-0.95, 0.95, -2.2, 2.2]) {
@@ -430,7 +434,7 @@ box(1.7, 1.15, 0.08, dark, 0, 2.55, -HALF + 0.05);
 mesh(new THREE.PlaneGeometry(1.55, 1.05), new THREE.MeshBasicMaterial({ map: signTex }), 0, 2.55, -HALF + 0.1);
 
 // ---------- Cosy lounge (through the left doorway) ----------
-const LW = 7, LH = 3.8, LX = -HALF - T - LW / 2;
+const LW = 16, LH = 3.8, LX = -HALF - T - LW / 2;
 const timber = std(0x8a5a36, { map: canvasTexture(256, (g, n) => {
   speckle(g, n, '#c8bfb5', 1500);
   g.fillStyle = 'rgba(0,0,0,.55)';
@@ -438,7 +442,10 @@ const timber = std(0x8a5a36, { map: canvasTexture(256, (g, n) => {
 }, 3, 1.5) });
 box(LW + T, 0.2, LW, std(0x5a3620, { roughness: 0.6 }), LX + T / 2, -0.1, LZ);
 box(LW, 0.2, LW, std(0x6b4428), LX, LH + 0.1, LZ);
-box(T, LH, LW, timber, LX - LW / 2 - T / 2, LH / 2, LZ);
+const FX0 = LX - LW / 2, FZ0 = LZ - LW / 2, FZ1 = LZ + LW / 2;
+const SEC_Z0 = LZ + 1.6, SEC_Z1 = LZ + 3.4;   // the secret panel's width along the far wall
+box(T, LH, SEC_Z0 - FZ0, timber, FX0 - T / 2, LH / 2, (FZ0 + SEC_Z0) / 2);
+box(T, LH, FZ1 - SEC_Z1, timber, FX0 - T / 2, LH / 2, (SEC_Z1 + FZ1) / 2);
 for (const d of [-1, 1]) box(LW, LH, T, timber, LX, LH / 2, LZ + d * (LW / 2 + T / 2));
 box(0.06, 0.3, DW + 0.5, hazard, -HALF + 0.03, 2.95, LZ);
 for (const d of [-1, 1]) box(0.4, 2.8, 0.14, wood, -HALF - T / 2, 1.4, LZ + d * DW / 2);
@@ -486,10 +493,132 @@ gift(tx + 1.2, tz - 0.3, 0.45, 0x234a9a, gold);
 gift(tx + 0.3, tz + 1.25, 0.35, 0xb3202b, white);
 gift(tx + 1.1, tz + 0.8, 0.3, 0x7a2e8a, gold);
 for (const d of [-1, 1]) {
-  for (let i = 0; i <= 24; i++) bulb(LX - 3.3 + i * 0.275, LH - 0.15 - Math.sin((i % 8) / 8 * Math.PI) * 0.2, LZ + d * 2.2);
+  for (let i = 0; i <= 40; i++) bulb(LX + LW / 2 - 0.6 - i * (LW - 1.2) / 40, LH - 0.15 - Math.sin((i % 8) / 8 * Math.PI) * 0.2, LZ + d * 2.2);
 }
 wreath(LX, 2.3, LZ - LW / 2 + 0.02, 0);
 wreath(LX, 2.3, LZ + LW / 2 - 0.02, Math.PI);
+
+// Social corner: a bar with stools and bottles, under a warm lamp
+const barTop = std(0x2a1d16, { roughness: 0.4, metalness: 0.1 });
+const BARX = LX - 5.5, BARZ = LZ + 5.2;
+box(3.2, 1.05, 0.7, dark, BARX, 0.52, BARZ);
+box(3.3, 0.06, 0.8, barTop, BARX, 1.08, BARZ);
+[[0x35ff70, -1.1], [0xff3a8a, -0.4], [0x3ad8ff, 0.4], [0xffb020, 1.1]].forEach(([c, dx]) => {
+  cyl(0.06, 0.32, glow(c), BARX + dx, 1.3, BARZ - 0.1);
+});
+for (const dx of [-1.2, -0.4, 0.4, 1.2]) {
+  cyl(0.2, 0.75, dark, BARX + dx, 0.37, BARZ + 0.9);
+  cyl(0.24, 0.08, red, BARX + dx, 0.8, BARZ + 0.9);
+}
+obstacles.push([BARX - 0.9, BARZ, 0.45, 1.1], [BARX + 0.9, BARZ, 0.45, 1.1]);
+const barLamp = new THREE.PointLight(0xffb070, 8, 7, 2);
+barLamp.position.set(BARX, 2.6, BARZ);
+scene.add(barLamp);
+
+// The secret vault, hidden behind the far wall
+const VX = FX0 - T, VD = 6.5, VXb = VX - VD;          // vault spans VXb..VX
+const VZ0 = LZ - 1.2, VZ1 = LZ + 3.6, VMZ = (VZ0 + VZ1) / 2, VMX = (VX + VXb) / 2;
+box(VD, 0.2, VZ1 - VZ0, floorMat, VMX, -0.1, VMZ);
+box(VD, 0.2, VZ1 - VZ0, ceilMat, VMX, LH + 0.1, VMZ);
+box(T, LH, VZ1 - VZ0, wallMat, VXb - T / 2, LH / 2, VMZ);
+box(VD, LH, T, wallMat, VMX, LH / 2, VZ0 - T / 2);
+box(VD, LH, T, wallMat, VMX, LH / 2, VZ1 + T / 2);
+const vaultCouch = std(0x3a1c4a, { roughness: 1 });
+box(2.4, 0.45, 0.9, vaultCouch, VXb + 3.5, 0.23, LZ + 3.0);
+box(2.4, 0.7, 0.3, vaultCouch, VXb + 3.5, 0.75, LZ + 3.5);
+obstacles.push([VXb + 3.5, LZ + 3.0, 1.0, 0.55]);
+const vaultBar = box(0.8, 1.1, 2.0, dark, VXb + 1.4, 0.55, LZ - 0.1);
+[0x35ff70, 0xff3a8a, 0x3ad8ff].forEach((c, i) => cyl(0.06, 0.3, glow(c), VXb + 1.4, 1.25, LZ - 0.7 + i * 0.6));
+obstacles.push([VXb + 1.4, LZ - 0.1, 0.6, 1.1]);
+gift(VXb + 1, LZ - 0.9, 0.4, 0xff2a6d, gold);
+const vaultLight = new THREE.PointLight(0xd040ff, 12, 9, 2);
+vaultLight.position.set(VXb + 3, 2.2, LZ + 1.2);
+scene.add(vaultLight);
+
+// The panel itself: it looks like the rest of the wall, but with a faint seam
+const secretMat = std(0x7a4c2c, { roughness: 0.7, transparent: true });
+const secretPanel = box(T, LH, SEC_Z1 - SEC_Z0, secretMat, FX0 - T / 2, LH / 2, (SEC_Z0 + SEC_Z1) / 2);
+const seamMat = new THREE.MeshBasicMaterial({ color: 0x3a1f55, toneMapped: false });
+box(0.03, LH - 0.1, 0.03, seamMat, FX0 + 0.01, LH / 2, SEC_Z0);
+box(0.03, LH - 0.1, 0.03, seamMat, FX0 + 0.01, LH / 2, SEC_Z1);
+// The rune that opens it: slap it in VR, or stand close and press E
+const RUNE_POS = new THREE.Vector3(FX0 + 0.03, 1.3, (SEC_Z0 + SEC_Z1) / 2);
+const runeMat = glow(0x7dffd6);
+const rune = mesh(new THREE.CircleGeometry(0.16, 24), runeMat, RUNE_POS.x, RUNE_POS.y, RUNE_POS.z);
+rune.rotation.y = Math.PI / 2;
+const runeLight = new THREE.PointLight(0x7dffd6, 1.5, 3, 2);
+runeLight.position.copy(RUNE_POS);
+scene.add(runeLight);
+
+// ---------- The social deck: a 14 m x 18 m hangout room off the east side of the hall ----------
+const hangX0 = HALF + T, hangX1 = HALF + T + 14, hangMX = (hangX0 + hangX1) / 2;
+const HANG_HEX = [0xff3040, 0x30ff70, 0xffc830, 0x40e8ff, 0xff40d0];   // Christmas red, green, gold + cyan, pink
+const hangFloorMat = std(0x4a3426, { roughness: 0.6, map: canvasTexture(256, (g, n) => {
+  g.fillStyle = '#4a3426'; g.fillRect(0, 0, n, n);
+  for (let y = 0; y < n; y += 32) { g.fillStyle = `rgba(0,0,0,${0.15 + Math.random() * 0.15})`; g.fillRect(0, y, n, 2); }
+}, 6, 6) });
+box(hangX1 - hangX0, 0.2, HALF * 2, hangFloorMat, hangMX, -0.1, 0);
+box(hangX1 - hangX0, 0.2, HALF * 2, ceilMat, hangMX, H + 0.1, 0);
+box(T, H, HALF * 2, wallMat, hangX1 + T / 2, H / 2, 0);                       // far wall
+box(hangX1 - hangX0 + T, H, T, wallMat, hangMX, H / 2, -HALF - T / 2);       // north wall
+box(hangX1 - hangX0 + T, H, T, wallMat, hangMX, H / 2, HALF + T / 2);        // south wall
+box(0.06, 2.4, HALF * 2 - 1, timber, hangX1 - 0.04, 1.4, 0);                  // wood panelling
+// Sunken lounge: a rug, four sofas and a glowing table
+mesh(new THREE.CircleGeometry(3.1, 48), std(0x5a1f2a, { roughness: 1 }), hangMX, 0.012, 0).rotation.x = -Math.PI / 2;
+const leather = std(0x2a2f36, { roughness: 0.9 });
+for (const [x, z, long] of [[hangMX, -2.4, 'x'], [hangMX, 2.4, 'x'], [hangMX - 2.4, 0, 'z']]) {
+  if (long === 'x') {
+    box(4.4, 0.45, 0.9, leather, x, 0.23, z);
+    box(4.4, 0.8, 0.25, leather, x, 0.6, z + (z < 0 ? -0.45 : 0.45));
+  } else {
+    box(0.9, 0.45, 4.4, leather, x, 0.23, z);
+    box(0.25, 0.8, 4.4, leather, x - 0.45, 0.6, z);
+  }
+  obstacles.push([x, z, 1.0, 0.6]);
+}
+box(1.6, 0.42, 1.0, dark, hangMX, 0.21, 0);
+mesh(new THREE.PlaneGeometry(1.4, 0.8), glow(0x40e8ff), hangMX, 0.43, 0).rotation.x = -Math.PI / 2;
+obstacles.push([hangMX, 0, 0.5, 0.45]);
+// Bar along the far wall, with stools, neon and shelves of bottles
+box(0.8, 1.1, 4.4, dark, hangX1 - 1.6, 0.55, -4.5);
+box(0.9, 0.06, 4.5, barTop, hangX1 - 1.6, 1.08, -4.5);
+box(0.02, 0.04, 4.2, glow(0x40e8ff), hangX1 - 1.2, 0.12, -4.5);
+for (const z of [-5.9, -5.0, -4.1, -3.2]) {
+  cyl(0.2, 0.75, dark, hangX1 - 0.8, 0.37, z);
+  cyl(0.24, 0.08, red, hangX1 - 0.8, 0.8, z);
+}
+obstacles.push([hangX1 - 1.6, -5.8, 0.5, 1.1], [hangX1 - 1.6, -4.5, 0.5, 1.1], [hangX1 - 1.6, -3.2, 0.5, 1.1]);
+box(0.35, 2.2, 4.4, dark, hangX1 - 0.25, 1.4, -4.5);
+[0x35ff70, 0xff3a8a, 0x3ad8ff, 0xffb020, 0xd040ff].forEach((c, i) => {
+  cyl(0.07, 0.3, glow(c), hangX1 - 0.25, 1.75, -5.7 + i * 0.7);
+});
+// Arcade cabinet against the hall wall, and two plants
+box(0.9, 1.9, 0.8, dark, hangX0 + 0.45, 0.95, -6.5);
+mesh(new THREE.PlaneGeometry(0.7, 0.5), glow(0x40e8ff), hangX0 + 0.93, 1.45, -6.5).rotation.y = Math.PI / 2;
+obstacles.push([hangX0 + 0.45, -6.5, 0.5, 1.9]);
+for (const z of [7.2, -1.0]) {
+  cyl(0.3, 0.5, dark, hangX0 + 0.9, 0.25, z);
+  mesh(new THREE.SphereGeometry(0.55, 14, 10), std(0x2f6b3a, { roughness: 1 }), hangX0 + 0.9, 0.95, z);
+  obstacles.push([hangX0 + 0.9, z, 0.5, 1.2]);
+}
+// Lights: a warm lamp over the sofas, cyan at the bar, pink by the arcade, and a ceiling of Christmas strips
+const hangLamp = new THREE.PointLight(0xffb070, 14, 14, 2);
+hangLamp.position.set(hangMX, 2.6, 0); scene.add(hangLamp);
+const hangBarLight = new THREE.PointLight(0x40e8ff, 6, 7, 2);
+hangBarLight.position.set(hangX1 - 1.2, 2.5, -4.5); scene.add(hangBarLight);
+const hangPinkLight = new THREE.PointLight(0xff40d0, 5, 7, 2);
+hangPinkLight.position.set(hangX0 + 2, 2.5, 6); scene.add(hangPinkLight);
+const hangStrips = [];
+for (const x of [hangX0 + 3, hangMX, hangX1 - 3]) for (const z of [-6, -2, 2, 6]) {
+  const m = glow(0xffffff); hangStrips.push(m);
+  box(0.25, 0.04, 1.3, m, x, H - 0.08, z);
+}
+cyl(0.08, 14, steel, hangMX, H - 0.25, 0).rotation.x = Math.PI / 2;   // exposed pipe across the ceiling
+
+function updateHangout(t) {
+  const step = Math.floor(t * 1.5);
+  hangStrips.forEach((m, i) => m.color.setHex(HANG_HEX[(i + step) % HANG_HEX.length]));
+}
 
 // ---------- Upper floor ----------
 const UP = 3.2; // height of the balcony floor
@@ -768,7 +897,9 @@ function updateDoor(dt) {
 
 // ---------- Walking limits ----------
 const M = 0.3; // keep this far from walls
-const areas = [[-HALF + M, HALF - M, -HALF + M, HALF - M]]; // [minX, maxX, minZ, maxZ]
+const areas = [[-HALF + M, HALF - M, -HALF + M, HALF - M]];
+areas.push([HALF - 0.6, hangX1 - M, -HDOOR_HW + M, HDOOR_HW - M]);     // through the doorway
+areas.push([hangX0 + M, hangX1 - M, -HALF + M, HALF - M]);            // the social deck // [minX, maxX, minZ, maxZ]
 areas.push([-HALF - T - M - 0.1, -HALF + M + 0.1, LZ - DW / 2 + M, LZ + DW / 2 - M]);
 areas.push([LX - LW / 2 + M, -HALF - T - M, LZ - LW / 2 + M, LZ + LW / 2 - M]);
 
@@ -838,6 +969,34 @@ aoStrip(5.5, -HALF + 0.45, 7, -Math.PI / 2);
 aoStrip(-BR_HALF + 0.45, -25.6, 32.6, 0);
 aoStrip(BR_HALF - 0.45, -25.6, 32.6, Math.PI);
 aoStrip(0, BR_FAR + 0.45, 26, -Math.PI / 2);
+
+// Soft contact shadows under the furniture, pillars and bar (lobby, lounge, vault and social deck only)
+const blobTexture = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(0,0,0,0.75)');
+  grad.addColorStop(0.55, 'rgba(0,0,0,0.35)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+})();
+function blob(x, z, w, d, opacity = 0.9) {
+  const geo = new THREE.PlaneGeometry(w, d);
+  geo.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: blobTexture, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  m.position.set(x, 0.016, z);
+  scene.add(m);
+}
+for (const x of [-5.5, 5.5]) for (const z of [-3.5, 3.5]) blob(x, z, 1.9, 1.9);   // pillars
+blob(LX + 0.9, LZ, 2.2, 3.4); blob(LX - 0.5, LZ, 1.5, 1.5); blob(tx, tz, 2.2, 2.2);   // lounge sofa, table, tree
+blob(BARX, BARZ, 4.0, 1.6);                                                           // lounge bar
+blob(hangMX, -2.4, 5.4, 2.2); blob(hangMX, 2.4, 5.4, 2.2); blob(hangMX - 2.4, 0, 2.2, 5.4); blob(hangMX, 0, 2.2, 1.6);   // social deck sofas + table
+blob(hangX1 - 1.6, -4.5, 1.6, 5.2); blob(hangX0 + 0.45, -6.5, 1.4, 1.2);                  // deck bar and arcade
+blob(hangX0 + 0.9, 7.2, 1.6, 1.6); blob(hangX0 + 0.9, -1.0, 1.6, 1.6);                    // deck plants
+blob(VXb + 3.5, LZ + 3.0, 3.2, 1.8); blob(VXb + 1.4, LZ - 0.1, 1.6, 2.8);                 // vault couch and bar
 
 // Dust drifting in the air
 const moteCount = 260, moteBase = new Float32Array(moteCount * 3), moteArr = new Float32Array(moteCount * 3);
@@ -1872,6 +2031,39 @@ function lift(speed, dt) {
 }
 
 walls.push(gateBox);
+const secretBox = new THREE.Box3(new THREE.Vector3(FX0 - T, 0, SEC_Z0), new THREE.Vector3(FX0, LH, SEC_Z1));
+walls.push(secretBox);
+mesh(new THREE.PlaneGeometry(3.6, 0.9), textSign('SOCIAL DECK // SECTOR 25', '#40e8ff'), hangMX, 2.5, -HALF + 0.02);
+const vaultSign = mesh(new THREE.PlaneGeometry(3.2, 0.9), textSign('THE VAULT', '#ff5fd2'), VXb + 0.02, 2.5, LZ + 1.2);
+vaultSign.rotation.y = Math.PI / 2;
+
+// Opening the secret panel: it fades out, and the vault becomes walkable
+let secretState = 'closed', secretFade = 0, eWasDown = false;
+function openSecret() {
+  if (secretState !== 'closed') return;
+  secretState = 'opening';
+  secretBox.min.y = secretBox.max.y = -10;
+  areas.push([VXb + M, VX - M, VZ0 + M, VZ1 - M]);                   // the whole vault
+  areas.push([VX - M - 0.6, FX0 + M, SEC_Z0 + M, SEC_Z1 - M]);       // and the gap into it
+  sfx.zap();
+  spawnPuff(FX0 - 0.1, 1.4, (SEC_Z0 + SEC_Z1) / 2, 40, 0xb070ff, 0.12, 1.4, 1.6, false);
+}
+function updateSecret(dt) {
+  const eDown = !!keys.KeyE;
+  if (eDown && !eWasDown && secretState === 'closed') {
+    camera.getWorldPosition(head);
+    if (Math.hypot(head.x - RUNE_POS.x, head.z - RUNE_POS.z) < 1.8) openSecret();
+  }
+  eWasDown = eDown;
+  if (secretState === 'opening') {
+    secretFade = Math.min(1, secretFade + dt / 1.4);
+    secretMat.opacity = 1 - secretFade;
+    if (secretFade >= 1) { secretState = 'open'; secretPanel.visible = false; }
+  }
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 400);
+  runeMat.color.setHex(secretState === 'closed' ? 0x7dffd6 : 0x35ff70);
+  runeLight.intensity = secretState === 'closed' ? 0.8 + pulse : 0;
+}
 
 const furTex = canvasTexture(256, (g, n) => { // fine hair strokes
   g.fillStyle = '#1e1714';
@@ -2059,6 +2251,7 @@ function gorilla(dt) {
     s.shoulderBall.position.copy(shoulder);
     s.elbowBall.position.copy(elbow);
     if (s.hand.position.distanceTo(button.position) < 0.25) touching = true; // slap the button
+    if (s.hand.position.distanceTo(RUNE_POS) < 0.3) openSecret();              // slap the secret rune
     if (s.hand.position.distanceTo(gateButton.position) < 0.3) openGate();
   });
   if (touching && !touched) startGame();
@@ -2070,7 +2263,7 @@ function resetMovement() {
   wasHolding = false;
   for (const s of controllers) s.stuck = false;
 }
-renderer.xr.addEventListener('sessionstart', () => { resetMovement(); body.position.y = -0.45; button.position.y = 1.0; });
+renderer.xr.addEventListener('sessionstart', () => { resetMovement(); body.position.y = -0.65; button.position.y = 1.0; });
 renderer.xr.addEventListener('sessionend', () => {
   stopRift();
   if (inSpace) leaveSpace();
@@ -2633,6 +2826,8 @@ function updateWorld(dt, t) {
     updateLevel(dt, t);
     updateDoor(dt);
     updateBlock2(dt, t);
+    updateSecret(dt);
+    updateHangout(t);
     updateHorror(t);
     updateCell(dt, t);
     camera.getWorldPosition(head);
