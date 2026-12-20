@@ -2648,7 +2648,7 @@ function islandPortalTexture() {
   // Fuzzy glowing ring outside the oval
   for (let k = 0; k < 14; k++) {
     g.beginPath(); g.ellipse(cx, cy, rx + 6 + k * 5, ry + 6 + k * 5, 0, 0, Math.PI * 2);
-    g.strokeStyle = `rgba(57,230,255,${0.16 - k * 0.01})`; g.lineWidth = 6; g.stroke();
+    g.strokeStyle = `rgba(120,245,255,${0.42 - k * 0.025})`; g.lineWidth = 7; g.stroke();
   }
   g.save();
   g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.clip();
@@ -2689,14 +2689,14 @@ function islandPortalTexture() {
   g.beginPath(); g.moveTo(0.44 * W, 0.53 * H); g.quadraticCurveTo(0.34 * W, 0.45 * H, 0.25 * W, 0.34 * H); g.stroke();
   g.setLineDash([]);
   // Holographic scanlines
-  for (let y = 0; y < H; y += 4) { g.fillStyle = 'rgba(57,230,255,0.07)'; g.fillRect(0, y, W, 1); }
+  for (let y = 0; y < H; y += 4) { g.fillStyle = 'rgba(120,245,255,0.12)'; g.fillRect(0, y, W, 1); }
   g.restore();
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 const portalMat = new THREE.MeshBasicMaterial({ map: islandPortalTexture(), transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
-const portalHalo = add(new THREE.PlaneGeometry(10.5, 7.9), new THREE.MeshBasicMaterial({ color: 0x39e6ff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }), 0, 8.6, 1);
+const portalHalo = add(new THREE.PlaneGeometry(10.5, 7.9), new THREE.MeshBasicMaterial({ color: 0x39e6ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }), 0, 8.6, 1);
 const portal = add(new THREE.PlaneGeometry(7, 4.6), portalMat, 0, 8.5, 1);
 // Tilt them to face down, so you see them when you look up from the dock
 portal.rotation.x = Math.PI / 2 - 0.25;
@@ -3488,6 +3488,8 @@ scene.traverse(o => {
   if (o.isPointLight) lightPool.push({ light: o, base: o.intensity, reach: (o.distance || 30) + 12, pos: new THREE.Vector3() });
 });
 const _lp = new THREE.Vector3();
+const _cp = new THREE.Vector3(), _pp = new THREE.Vector3();
+const islandsPortalPos = new THREE.Vector3();
 let lightTick = 0;
 function cullLights() {
   lightTick++;
@@ -3506,6 +3508,12 @@ renderer.setAnimationLoop(() => {
   const t = clock.elapsedTime;
   let over = false;
   cullLights();
+  // Walk into the islands portal while in space: play the rift, then open the islands scene
+  if (inSpace && riftTime < 0) {
+    (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(_cp);
+    portal.getWorldPosition(_pp);
+    if (_cp.distanceTo(_pp) < 2.4) travel(() => { window.location.href = 'sky-isles.html'; });
+  }
 
   if (renderer.xr.isPresenting) {
     gorilla(dt);
