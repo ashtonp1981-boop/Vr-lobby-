@@ -27,7 +27,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 // ---------- Setup ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.1;
@@ -98,7 +98,7 @@ function speckle(g, s, base, count) {
 }
 
 // ---------- Materials ----------
-const wallMat = std(0xffffff, { map: canvasTexture(512, (g, s) => speckle(g, s, '#7d858c', 5000), 3, 2) });
+const wallMat = std(0xffffff, { map: canvasTexture(512, (g, s) => speckle(g, s, '#2e3d50', 5000), 3, 2) });
 const floorMat = std(0xffffff, { map: canvasTexture(512, (g, s) => {
   speckle(g, s, '#4a5058', 7000);
   g.strokeStyle = '#2a2e34';
@@ -111,7 +111,7 @@ const floorMat = std(0xffffff, { map: canvasTexture(512, (g, s) => {
 const grimeBump = canvasTexture(512, (g, s) => speckle(g, s, '#808080', 9000), 3, 3);
 wallMat.bumpMap = grimeBump; wallMat.bumpScale = 1.5; wallMat.needsUpdate = true;
 floorMat.bumpMap = grimeBump; floorMat.bumpScale = 2; floorMat.needsUpdate = true;
-const ceilMat = std(0x4b5158, { bumpMap: grimeBump, bumpScale: 1.2 });
+const ceilMat = std(0x1f2a38, { bumpMap: grimeBump, bumpScale: 1.2 });
 const steel = std(0x4a4d52, { metalness: 0.5, roughness: 0.55 });
 const dark = std(0x1c1e22, { metalness: 0.4, roughness: 0.6 });
 const rust = std(0x6b4434, { metalness: 0.45, roughness: 0.65 });
@@ -134,7 +134,8 @@ wallMat.bumpMap = wallMat.map;
 wallMat.bumpScale = 0.8;
 floorMat.bumpMap = floorMat.map;
 floorMat.bumpScale = 1.5;
-floorMat.roughness = 0.55;
+floorMat.roughness = 0.22;
+floorMat.metalness = 0.3;
 
 // ---------- Main hall ----------
 const T = 0.3; // wall thickness
@@ -2089,6 +2090,56 @@ for (const z of [-6, 6]) {
   mesh(new THREE.PlaneGeometry(0.08, 0.08), glow(dt2Lit[dt2Count++ % 3]), HALF - 0.135, 1.75, z).rotation.y = -Math.PI / 2;
 }
 
+// ---------- Hideout restyle: neon edges, energy column, signs and hanging planters (main hall only) ----------
+const vyCyan = 0x35e8ff, vyPurple = 0xa040ff;
+// Neon along the base of each wall, and along the top edge in purple (doorways stay clear)
+const vyRuns = [
+  // west wall (lounge doorway at LZ)
+  [-HALF + 0.06, 'z', [[-HALF + 0.3, LZ - 2.2], [LZ + 2.2, HALF - 0.3]]],
+  // east wall (doorway at z 0)
+  [HALF - 0.06, 'z', [[-HALF + 0.3, -3.2], [3.2, HALF - 0.3]]],
+  // south wall (gate at x 0)
+  [HALF - 0.06, 'x', [[-HALF + 0.3, -2.8], [2.8, HALF - 0.3]]],
+  // north wall (containment door at x 0)
+  [-HALF + 0.06, 'x', [[-HALF + 0.3, -2.8], [2.8, HALF - 0.3]]],
+];
+for (const [fixed, axis, ranges] of vyRuns) {
+  for (const [a, b] of ranges) {
+    const mid = (a + b) / 2, len = b - a;
+    const sx = axis === 'x' ? len : 0.05, sz = axis === 'x' ? 0.05 : len;
+    const px = axis === 'x' ? mid : fixed, pz = axis === 'x' ? fixed : mid;
+    box(sx, 0.05, sz, glow(vyCyan), px, 0.08, pz);
+    box(sx, 0.05, sz, glow(vyPurple), px, H - 0.12, pz);
+  }
+}
+// The energy column around the beam, with a glowing base ring and a halo at the top
+const vyColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 5, 40, 1, true),
+  new THREE.MeshBasicMaterial({ color: vyCyan, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+vyColumn.position.set(0, 2.5, RZ); scene.add(vyColumn);
+const vyCore = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 5, 24, 1, true),
+  new THREE.MeshBasicMaterial({ color: 0xbff8ff, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending }));
+vyCore.position.set(0, 2.5, RZ); scene.add(vyCore);
+mesh(new THREE.RingGeometry(1.5, 1.62, 64), glow(vyCyan), 0, 0.02, RZ).rotation.x = -Math.PI / 2;
+mesh(new THREE.TorusGeometry(1.25, 0.03, 12, 64), glow(vyCyan), 0, 5.3, RZ).rotation.x = Math.PI / 2;
+// Purple light strips up the four pillars
+for (const x of [-5.5, 5.5]) for (const z of [-3.5, 3.5]) {
+  box(0.05, 5.4, 0.05, glow(vyPurple), x + (x > 0 ? 0.57 : -0.57), 2.8, z + (z > 0 ? 0.3 : -0.3));
+}
+// Signs (the dark wall text uses the same sign helper as the rest of the hall)
+mesh(new THREE.PlaneGeometry(3.2, 0.8), textSign('HIDEOUT', '#a040ff'), -HALF + 0.02, 2.6, 5.5).rotation.y = Math.PI / 2;
+mesh(new THREE.PlaneGeometry(3.4, 0.9), textSign('WELCOME HOME', '#35e8ff'), HALF - 0.02, 2.6, -5.5).rotation.y = -Math.PI / 2;
+// Hanging planters from the ceiling
+for (const [x, z] of [[-2.6, -5.6], [2.6, -5.6], [-2.6, 5.6], [2.6, 5.6]]) {
+  cyl(0.012, 1.3, dark, x, H - 0.65, z);
+  mesh(new THREE.SphereGeometry(0.4, 14, 10), std(0x2f7a3a, { roughness: 1 }), x, H - 1.5, z);
+  mesh(new THREE.SphereGeometry(0.28, 12, 8), std(0x3d8f48, { roughness: 1 }), x + 0.2, H - 1.85, z + 0.1);
+}
+// Cyan and purple accent lights, kept short-range so they don't light the horror room
+const vyCyanLight = new THREE.PointLight(vyCyan, 6, 5, 2);
+vyCyanLight.position.set(-3, 1.2, RZ + 1.5); scene.add(vyCyanLight);
+const vyPurpleLight = new THREE.PointLight(vyPurple, 6, 5, 2);
+vyPurpleLight.position.set(3, 1.2, RZ - 1.5); scene.add(vyPurpleLight);
+
 scene.traverse(o => {
   if (!o.isMesh || !o.material.isMeshStandardMaterial) return;
   o.receiveShadow = true;
@@ -2586,6 +2637,71 @@ camera.add(flashBall);
 
 // --- zero-gravity physics ---
 const sNear = new THREE.Vector3(), sOut = new THREE.Vector3(), sBest = new THREE.Vector3();
+// ---------- Holographic portal overhead, showing the floating islands ----------
+// An oval picture of the islands with a fuzzy glowing ring around its edge
+function islandPortalTexture() {
+  const W = 1024, H = 672;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const cx = W / 2, cy = H / 2, rx = W / 2 - 40, ry = H / 2 - 40;
+  // Fuzzy glowing ring outside the oval
+  for (let k = 0; k < 14; k++) {
+    g.beginPath(); g.ellipse(cx, cy, rx + 6 + k * 5, ry + 6 + k * 5, 0, 0, Math.PI * 2);
+    g.strokeStyle = `rgba(57,230,255,${0.16 - k * 0.01})`; g.lineWidth = 6; g.stroke();
+  }
+  g.save();
+  g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.clip();
+  // Sky: purple at the top, warm orange at the bottom, with a sun glow
+  const sky = g.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#4a2a7a'); sky.addColorStop(0.55, '#c77fb0'); sky.addColorStop(1, '#ffc48a');
+  g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  const sun = g.createRadialGradient(W * 0.3, H * 0.4, 0, W * 0.3, H * 0.4, W * 0.35);
+  sun.addColorStop(0, 'rgba(255,250,220,0.9)'); sun.addColorStop(1, 'rgba(255,190,110,0)');
+  g.fillStyle = sun; g.fillRect(0, 0, W, H);
+  // Teal clouds
+  for (let i = 0; i < 18; i++) {
+    const x = Math.random() * W, y = H * (0.45 + Math.random() * 0.55), r = 40 + Math.random() * 70;
+    const cg = g.createRadialGradient(x, y, 0, x, y, r);
+    cg.addColorStop(0, 'rgba(120,230,220,0.85)'); cg.addColorStop(1, 'rgba(120,230,220,0)');
+    g.fillStyle = cg; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  }
+  // Floating islands: a rock underside, a grassy top and a few trees
+  const isles = [[0.5, 0.58, 0.16, '#e2b678', true], [0.22, 0.3, 0.07, '#7fa35a'], [0.78, 0.22, 0.06, '#7fa35a'], [0.84, 0.56, 0.035, '#7fa35a']];
+  for (const [fx, fy, fr, top, main] of isles) {
+    const X = fx * W, Y = fy * H, R = fr * W, RH = R * 0.35;
+    g.fillStyle = '#6a5278';
+    g.beginPath(); g.moveTo(X - R, Y); g.quadraticCurveTo(X, Y + R * 2.2, X + R, Y); g.fill();
+    g.fillStyle = top;
+    g.beginPath(); g.ellipse(X, Y, R, RH, 0, 0, Math.PI * 2); g.fill();
+    for (const [dx, col] of [[-0.45, '#5f9a4a'], [0.1, '#c9a040'], [0.5, '#e070c0']]) {
+      g.fillStyle = col;
+      g.beginPath(); g.arc(X + dx * R, Y - RH * 1.6, RH * 1.1, 0, Math.PI * 2); g.fill();
+    }
+    if (main) {   // a waterfall off the front edge of the main island
+      const wf = g.createLinearGradient(0, Y, 0, Y + R * 2);
+      wf.addColorStop(0, 'rgba(223,244,255,0.9)'); wf.addColorStop(1, 'rgba(223,244,255,0)');
+      g.fillStyle = wf; g.fillRect(X + R * 0.7, Y, R * 0.15, R * 2);
+    }
+  }
+  // A plank bridge between the main island and the one above it
+  g.setLineDash([7, 5]); g.strokeStyle = '#8a5a36'; g.lineWidth = 4;
+  g.beginPath(); g.moveTo(0.44 * W, 0.53 * H); g.quadraticCurveTo(0.34 * W, 0.45 * H, 0.25 * W, 0.34 * H); g.stroke();
+  g.setLineDash([]);
+  // Holographic scanlines
+  for (let y = 0; y < H; y += 4) { g.fillStyle = 'rgba(57,230,255,0.07)'; g.fillRect(0, y, W, 1); }
+  g.restore();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const portalMat = new THREE.MeshBasicMaterial({ map: islandPortalTexture(), transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+const portalHalo = add(new THREE.PlaneGeometry(10.5, 7.9), new THREE.MeshBasicMaterial({ color: 0x39e6ff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }), 0, 8.6, 1);
+const portal = add(new THREE.PlaneGeometry(7, 4.6), portalMat, 0, 8.5, 1);
+// Tilt them to face down, so you see them when you look up from the dock
+portal.rotation.x = Math.PI / 2 - 0.25;
+portalHalo.rotation.x = Math.PI / 2 - 0.25;
+
 function spaceSurface(p) {
   let d = Infinity;
   for (const b of solids) {
@@ -2987,6 +3103,7 @@ function updateWorld(dt, t) {
     updateSecret(dt);
     updateHangout(t);
     updateStream(dt, t);
+    portalMat.opacity = 0.9 + 0.08 * Math.sin(t * 3) + 0.03 * Math.sin(t * 19);   // a holographic flicker
     updateEerie();
     updateHorror(t);
     updateCell(dt, t);
@@ -3364,10 +3481,31 @@ function updateSound() {
 const clock = new THREE.Clock();
 let turned = false;
 
+// Performance: every point light costs GPU time on every surface, even far away.
+// Lights that are far from the player are switched off by intensity (no visual change nearby).
+const lightPool = [];
+scene.traverse(o => {
+  if (o.isPointLight) lightPool.push({ light: o, base: o.intensity, reach: (o.distance || 30) + 12, pos: new THREE.Vector3() });
+});
+const _lp = new THREE.Vector3();
+let lightTick = 0;
+function cullLights() {
+  lightTick++;
+  if (lightTick % 6) return;               // check a few times a second, not every frame
+  rig.getWorldPosition(_lp);
+  for (const L of lightPool) {
+    L.light.getWorldPosition(L.pos);
+    const near = L.pos.distanceTo(_lp) < L.reach;
+    const want = near ? L.base : 0;
+    if (L.light.intensity !== want) L.light.intensity = want;
+  }
+}
+
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
   let over = false;
+  cullLights();
 
   if (renderer.xr.isPresenting) {
     gorilla(dt);
