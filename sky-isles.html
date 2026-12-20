@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sky isles</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2a1830; overflow: hidden; }
+  #hint { position: fixed; left: 12px; top: 12px; color: #f4e6f0; font: 13px sans-serif;
+          background: rgba(20, 8, 30, 0.45); padding: 6px 10px; border-radius: 6px; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hint">Computer: drag to look, WASD to walk. VR: left stick walks, right stick turns.</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// ---------- Renderer and scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xe9a7c0, 90, 280);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 600);
+camera.rotation.order = 'YXZ';
+const rig = new THREE.Group();          // what moves when you walk
+rig.position.set(0, 0.7, 12);           // stand on the top of the main island
+scene.add(rig);
+rig.add(camera);
+camera.position.set(0, 1.6, 0);
+
+// ---------- Helpers ----------
+const std = (c, extra = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, ...extra });
+const glow = c => new THREE.MeshBasicMaterial({ color: c, toneMapped: false });
+const add = (geo, mat, x, y, z, parent = scene) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+function canvasTexture(w, h, draw, rx = 1, ry = 1) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(rx, ry);
+  return t;
+}
+// Soft radial gradient used for the sun glow, clouds and light halos
+function radialTex(inner, outer) {
+  return canvasTexture(256, 256, (g, w) => {
+    const grad = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+    grad.addColorStop(0, inner); grad.addColorStop(1, outer);
+    g.fillStyle = grad; g.fillRect(0, 0, w, w);
+  });
+}
+// Cloud puffs drawn as a soft cluster
+const cloudTex = canvasTexture(512, 256, (g, w, h) => {
+  for (let i = 0; i < 14; i++) {
+    const x = w * (0.2 + Math.random() * 0.6), y = h * (0.45 + Math.random() * 0.2), r = 40 + Math.random() * 60;
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, 'rgba(255,255,255,0.9)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+});
+
+// ---------- Sky dome: purple at the top, warm orange at the horizon ----------
+const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: {
+    top: { value: new THREE.Color(0x4a2a7a) },
+    mid: { value: new THREE.Color(0xc77fb0) },
+    low: { value: new THREE.Color(0xffc48a) },
+  },
+  vertexShader: `varying vec3 vPos; void main(){ vPos = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 low; varying vec3 vPos;
+    void main(){ float h = vPos.y; vec3 c = h > 0.0 ? mix(mid, top, smoothstep(0.0, 0.6, h)) : mix(mid, low, smoothstep(0.0, -0.25, h)); gl_FragColor = vec4(c, 1.0); }`,
+}));
+scene.add(sky);
+
+// Sun glow low on the horizon
+const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTex('rgba(255,250,220,1)', 'rgba(255,190,110,0)'), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+sunGlow.position.set(-40, 30, -200); sunGlow.scale.set(160, 160, 1); scene.add(sunGlow);
+const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(12, 48), glow(0xfff6d8));
+sunDisc.position.set(-40, 30, -199); sunDisc.lookAt(0, 0, 0); scene.add(sunDisc);
+
+// ---------- Fluffy teal clouds ----------
+// Each cloud is a cluster of puffs, lit from the top and shaded underneath
+function cloudTexture() {
+  return canvasTexture(512, 320, (g, w, h) => {
+    const puffs = [];
+    for (let i = 0; i < 26; i++) {
+      puffs.push([w * (0.18 + Math.random() * 0.64), h * (0.5 + (Math.random() - 0.5) * 0.35), 30 + Math.random() * 55]);
+    }
+    puffs.sort((p, q) => p[1] - q[1]);   // back to front
+    for (const [x, y, r] of puffs) {
+      let grad = g.createRadialGradient(x, y + r * 0.2, r * 0.2, x, y, r);
+      grad.addColorStop(0, 'rgba(120,230,220,1)');
+      grad.addColorStop(0.7, 'rgba(40,160,165,0.95)');
+      grad.addColorStop(1, 'rgba(20,110,120,0)');
+      g.fillStyle = grad; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      grad = g.createRadialGradient(x - r * 0.35, y - r * 0.4, 0, x - r * 0.35, y - r * 0.4, r * 0.7);
+      grad.addColorStop(0, 'rgba(230,255,250,0.85)');
+      grad.addColorStop(1, 'rgba(230,255,250,0)');
+      g.fillStyle = grad; g.beginPath(); g.arc(x - r * 0.35, y - r * 0.4, r * 0.7, 0, Math.PI * 2); g.fill();
+    }
+  });
+}
+const cloudMats = [0, 1, 2, 3].map(() => new THREE.SpriteMaterial({ map: cloudTexture(), transparent: true, opacity: 0.95, depthWrite: false }));
+for (let i = 0; i < 60; i++) {   // high clouds around the sky
+  const a = Math.random() * Math.PI * 2, d = 70 + Math.random() * 170;
+  const c = new THREE.Sprite(cloudMats[i % cloudMats.length]);
+  c.position.set(Math.cos(a) * d, 12 + Math.random() * 45, Math.sin(a) * d);
+  const k = 40 + Math.random() * 50;
+  c.scale.set(k * 1.7, k, 1);
+  scene.add(c);
+}
+for (let i = 0; i < 90; i++) {   // a sea of cloud under the islands
+  const a = Math.random() * Math.PI * 2, d = 20 + Math.random() * 150;
+  const c = new THREE.Sprite(cloudMats[i % cloudMats.length]);
+  c.position.set(Math.cos(a) * d, -12 + Math.random() * 6, Math.sin(a) * d);
+  const k = 45 + Math.random() * 35;
+  c.scale.set(k * 1.6, k * 0.8, 1);
+  scene.add(c);
+}
+
+// ---------- Materials for the islands ----------
+const rockTex = canvasTexture(256, 256, (g, n) => {
+  g.fillStyle = '#8a6f8f'; g.fillRect(0, 0, n, n);
+  for (let y = 0; y < n; y += 14) { g.fillStyle = `rgba(40,20,50,${0.1 + Math.random() * 0.2})`; g.fillRect(0, y + Math.random() * 6, n, 3 + Math.random() * 4); }
+}, 2, 2);
+const rockTop = std(0xffffff, { map: rockTex, bumpMap: rockTex, bumpScale: 3, roughness: 0.95 });
+const rockUnder = std(0x6a5278, { roughness: 0.95 });
+const sandTex = canvasTexture(256, 256, (g, n) => {
+  g.fillStyle = '#e6b878'; g.fillRect(0, 0, n, n);
+  for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? 120 : 255},${Math.random() < 0.5 ? 80 : 230},60,${0.04 + Math.random() * 0.12})`; g.fillRect(Math.random() * n, Math.random() * n, 2, 2); }
+  for (let i = 0; i < 30; i++) { const x = Math.random() * n, y = Math.random() * n, r = 10 + Math.random() * 30; const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(160,100,50,0.15)'); gr.addColorStop(1, 'rgba(160,100,50,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }
+}, 4, 4);
+const sandTop = std(0xffffff, { map: sandTex, bumpMap: sandTex, bumpScale: 1.5, roughness: 1 });
+const mossTex = canvasTexture(256, 256, (g, n) => {
+  g.fillStyle = '#7fa35a'; g.fillRect(0, 0, n, n);
+  for (let i = 0; i < 3200; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? 40 : 170},${Math.random() < 0.5 ? 90 : 200},40,${0.05 + Math.random() * 0.15})`; g.fillRect(Math.random() * n, Math.random() * n, 2, 2); }
+}, 4, 4);
+const mossTop = std(0xffffff, { map: mossTex, bumpMap: mossTex, bumpScale: 1.5, roughness: 1 });
+const bladeMat = std(0x9ab84e, { roughness: 1, side: THREE.DoubleSide });
+const ivyMat = std(0x3f7a3a, { roughness: 1 });
+const wood = std(0x8a5a36, { roughness: 0.8 });
+const barkTex = canvasTexture(128, 256, (g, w, h) => {
+  g.fillStyle = '#6a4630'; g.fillRect(0, 0, w, h);
+  for (let x = 0; x < w; x += 6) { g.fillStyle = `rgba(20,10,5,${0.2 + Math.random() * 0.3})`; g.fillRect(x + Math.random() * 3, 0, 2 + Math.random() * 3, h); }
+}, 1, 2);
+const leafTex = canvasTexture(256, 256, (g, n) => {
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, n, n);
+  for (let i = 0; i < 1800; i++) { const v = Math.random() < 0.5 ? 0 : 255; g.fillStyle = `rgba(${v},${v},${v},${Math.random() * 0.25})`; const r = 2 + Math.random() * 5; g.fillRect(Math.random() * n, Math.random() * n, r, r); }
+}, 2, 2);
+const trunk = std(0xffffff, { map: barkTex, roughness: 1 });
+const leafGold = std(0xffffff, { map: leafTex, color: 0xd9a84a, roughness: 0.9, bumpMap: leafTex, bumpScale: 2 });
+const leafGreen = std(0xffffff, { map: leafTex, color: 0x6aa84f, roughness: 0.9, bumpMap: leafTex, bumpScale: 2 });
+const leafPink = std(0xffffff, { map: leafTex, color: 0xe070c0, roughness: 0.9, bumpMap: leafTex, bumpScale: 2 });
+const crystal = std(0xa040ff, { emissive: 0xa040ff, emissiveIntensity: 1.6, roughness: 0.2, metalness: 0.1 });
+const stone = std(0x9a8aa8, { roughness: 0.9 });
+const lanternGlow = glow(0xffc070);
+
+// Wobble geometry so rock looks natural instead of perfectly round
+function jitter(geo, amt, seed) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const n = Math.sin(x * 1.7 + seed) * Math.cos(z * 1.3 - seed * 0.7) + Math.sin(y * 2.1 + seed * 1.9) * 0.5;
+    const k = 1 + n * amt;
+    p.setXYZ(i, x * k, y * (1 + n * amt * 0.5), z * k);
+  }
+  p.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Grass blades scattered over an island's top
+function scatter(parent, r, count, mat) {
+  const geo = new THREE.ConeGeometry(0.05, 0.5, 4);
+  geo.translate(0, 0.25, 0);
+  const im = new THREE.InstancedMesh(geo, mat, count);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r * 0.92;
+    p.set(Math.cos(a) * d, 0.7, Math.sin(a) * d);
+    q.setFromEuler(new THREE.Euler((Math.random() - 0.5) * 0.4, Math.random() * 6.28, (Math.random() - 0.5) * 0.4));
+    const sc = 0.5 + Math.random() * 1.2;
+    s.set(sc, sc * (0.7 + Math.random() * 0.8), sc);
+    m4.compose(p, q, s);
+    im.setMatrixAt(i, m4);
+  }
+  im.receiveShadow = true;
+  parent.add(im);
+  return im;
+}
+// Little flowers in pink, yellow, white and violet
+function scatterFlowers(parent, r, count) {
+  const im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.07, 0), std(0xffffff, { roughness: 0.6 }), count);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), col = new THREE.Color();
+  const palette = [0xff8fd0, 0xffe36a, 0xf0f0ff, 0xc89cff];
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r * 0.9;
+    p.set(Math.cos(a) * d, 0.82, Math.sin(a) * d);
+    m4.compose(p, q, s);
+    im.setMatrixAt(i, m4);
+    im.setColorAt(i, col.setHex(palette[i % palette.length]));
+  }
+  parent.add(im);
+  return im;
+}
+// Ivy strands hanging from the underside of an island
+function hangIvy(g, r, depth) {
+  for (let k = 0; k < 18; k++) {
+    const a = Math.random() * Math.PI * 2, d = r * (0.45 + Math.random() * 0.45);
+    const len = 1.2 + Math.random() * 2.6;
+    const strand = add(new THREE.CylinderGeometry(0.04, 0.02, len, 5), ivyMat, Math.cos(a) * d, -1.1 - len / 2, Math.sin(a) * d, g);
+    strand.rotation.z = (Math.random() - 0.5) * 0.2;
+  }
+}
+
+// ---------- Floating island: a rock top, a grassy layer and a tapering underside ----------
+function island(r, depth, x, y, z, seed, topMat) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  scene.add(g);
+  add(jitter(new THREE.CylinderGeometry(r, r * 0.9, 1.4, 48, 3), 0.04, seed), rockTop, 0, -0.2, 0, g);
+  add(jitter(new THREE.CylinderGeometry(r * 0.99, r * 0.99, 0.3, 48, 1), 0.03, seed), topMat, 0, 0.55, 0, g);
+  scatter(g, r, Math.round(r * 16), bladeMat);
+  const under = add(jitter(new THREE.ConeGeometry(r * 0.9, depth, 24, 6), 0.25, seed + 1), rockUnder, 0, -0.9 - depth / 2, 0, g);
+  under.rotation.x = Math.PI;
+  hangIvy(g, r, depth);
+  return g;
+}
+// A tree: a tapered trunk, branches and clumps of lumpy leaves
+function tree(parent, x, z, scale, leaf) {
+  const t = new THREE.Group();
+  t.position.set(x, 0.7, z); t.scale.setScalar(scale); parent.add(t);
+  add(new THREE.CylinderGeometry(0.1, 0.26, 2.6, 12, 4), trunk, 0, 1.3, 0, t);
+  for (const [bx, by, bz, ang, turn] of [[0.2, 1.8, 0.05, 0.9, 0.5], [-0.2, 2.1, -0.1, -0.8, 2.0], [0.05, 2.4, -0.2, 0.5, 4.0]]) {
+    const br = add(new THREE.CylinderGeometry(0.04, 0.09, 1.3, 8), trunk, bx, by, bz, t);
+    br.rotation.set(0, turn, ang);
+  }
+  const lumps = [[0, 3.1, 0, 1.3], [0.9, 2.7, 0.3, 0.95], [-0.8, 2.8, -0.4, 0.9], [0.3, 3.6, -0.5, 0.8], [-0.4, 3.5, 0.6, 0.75], [0.6, 2.3, -0.9, 0.7], [-0.9, 2.2, 0.5, 0.65]];
+  lumps.forEach(([x, y, z, r], i) => add(jitter(new THREE.IcosahedronGeometry(r, 2), 0.12, i * 1.7), leaf, x, y, z, t));
+  return t;
+}
+// A bush of pink blossom
+function bush(parent, x, z, scale) {
+  const b = new THREE.Group();
+  b.position.set(x, 0.7, z); b.scale.setScalar(scale); parent.add(b);
+  add(new THREE.IcosahedronGeometry(0.6, 1), leafPink, 0, 0.5, 0, b);
+  add(new THREE.IcosahedronGeometry(0.45, 1), leafPink, 0.45, 0.35, 0.2, b);
+  add(new THREE.IcosahedronGeometry(0.4, 1), leafPink, -0.4, 0.3, -0.25, b);
+  return b;
+}
+// Purple crystal cluster
+function crystals(parent, x, z, scale) {
+  const c = new THREE.Group();
+  c.position.set(x, 0.7, z); c.scale.setScalar(scale); parent.add(c);
+  add(new THREE.OctahedronGeometry(0.35), crystal, 0, 0.45, 0, c).scale.set(0.8, 1.6, 0.8);
+  add(new THREE.OctahedronGeometry(0.22), crystal, 0.3, 0.25, 0.15, c).scale.set(0.8, 1.4, 0.8);
+  return c;
+}
+// Arch of stone on the island edge, like the reference
+function arch(parent, x, z, rot) {
+  const a = add(new THREE.TorusGeometry(1.6, 0.28, 10, 24, Math.PI), stone, x, 0.7, z, parent);
+  a.rotation.y = rot;
+  return a;
+}
+// Hanging lantern on a post
+function lantern(parent, x, z) {
+  add(new THREE.CylinderGeometry(0.05, 0.05, 1.4, 8), wood, x, 1.4, z, parent);
+  add(new THREE.SphereGeometry(0.22, 12, 10), lanternGlow, x, 2.2, z, parent);
+  const lt = new THREE.PointLight(0xffb060, 3, 7, 2);
+  lt.position.set(x, 2.2, z);
+  parent.add(lt);
+}
+
+// ---------- The main island (the one you stand on) ----------
+const main = island(14, 22, 0, 0, 0, 1, sandTop);
+for (let i = 0; i < 8; i++) {
+  const a = i / 8 * Math.PI * 2 + 0.2;
+  arch(main, Math.cos(a) * 11, Math.sin(a) * 11, -a);
+}
+scatterFlowers(main, 13, 260);
+tree(main, -4, -3, 1.4, leafGold);
+tree(main, 6, -6, 1.1, leafGreen);
+tree(main, 9, 4, 0.9, leafGold);
+for (const [x, z] of [[-8, 5], [4, 9], [-2, -10], [10, -2], [-11, -3]]) bush(main, x, z, 1.4);
+for (const [x, z] of [[-6, -8], [7, 8], [-10, 7], [11, 0]]) crystals(main, x, z, 1.5);
+for (const [x, z] of [[-5, 2], [3, -3], [8, -8], [-9, -6]]) lantern(main, x, z);
+// Stones scattered across the grass
+for (let i = 0; i < 16; i++) {
+  const a = Math.random() * Math.PI * 2, d = 2 + Math.random() * 9;
+  add(new THREE.DodecahedronGeometry(0.2 + Math.random() * 0.3, 0), stone, Math.cos(a) * d, 0.8, Math.sin(a) * d, main);
+}
+
+// ---------- Floating islands in the distance ----------
+const topIsle = island(7, 14, -18, 5.7, -22, 2, mossTop);
+scatterFlowers(topIsle, 6, 60);
+tree(topIsle, -1, 1, 1.3, leafGreen);
+bush(topIsle, 2, -2, 1.2);
+crystals(topIsle, 3, 2, 1.3);
+const tallIsle = island(6, 12, 22, 9, -34, 3, sandTop);
+tree(tallIsle, 0, 0, 1.6, leafGold);
+arch(tallIsle, -2, 2, 0.6);
+const smallIsle = island(4, 9, -40, 14, -60, 4, mossTop);
+bush(smallIsle, 0, 0, 1.6);
+for (let i = 0; i < 7; i++) {   // tiny drifting rocks in the distance
+  const a = Math.random() * Math.PI * 2, d = 40 + Math.random() * 120;
+  island(1.5 + Math.random() * 2, 4 + Math.random() * 4, Math.cos(a) * d, 4 + Math.random() * 25, Math.sin(a) * d, 10 + i, mossTop);
+}
+
+// ---------- Bridge of planks between the main island and the island above ----------
+function bridge(x0, y0, z0, x1, y1, z1, n, sag) {
+  const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz);
+  const nx = -dz / len, nz = dx / len;   // sideways direction, for the rails
+  const at = t => ({ x: x0 + dx * t, y: y0 + (y1 - y0) * t - sag * Math.sin(Math.PI * t), z: z0 + dz * t });
+  for (let i = 0; i < n; i++) {
+    const p = at((i + 0.5) / n);
+    const plank = add(new THREE.BoxGeometry(0.9, 0.12, 0.42), wood, p.x, p.y, p.z);
+    plank.rotation.y = -Math.atan2(dz, dx);
+  }
+  for (const side of [-0.55, 0.55]) {   // rope rails
+    const pts = [];
+    for (let i = 0; i <= 40; i++) { const p = at(i / 40); pts.push(new THREE.Vector3(p.x + nx * side, p.y + 0.6, p.z + nz * side)); }
+    scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x4a3020 })));
+  }
+  for (let i = 0; i <= n; i += 4) {     // posts
+    const p = at(i / n);
+    for (const side of [-0.55, 0.55]) add(new THREE.CylinderGeometry(0.06, 0.06, 0.7, 8), wood, p.x + nx * side, p.y + 0.35, p.z + nz * side);
+  }
+}
+bridge(-8.5, 0.7, -10.4, -14.2, 6.4, -17.4, 16, 0.9);
+
+// ---------- A waterfall pouring off the far edge of the main island ----------
+const wfX = 0, wfZ = -13.6, wfCount = 300;
+const wfPos = new Float32Array(wfCount * 3), wfSpeed = new Float32Array(wfCount);
+for (let i = 0; i < wfCount; i++) {
+  wfSpeed[i] = 8 + Math.random() * 5;
+  wfPos[i * 3] = wfX + (Math.random() - 0.5) * 2.6;
+  wfPos[i * 3 + 1] = Math.random() * 0.6 - 20 * Math.random();
+  wfPos[i * 3 + 2] = wfZ + (Math.random() - 0.5) * 0.6;
+}
+const wfGeo = new THREE.BufferGeometry();
+wfGeo.setAttribute('position', new THREE.BufferAttribute(wfPos, 3));
+scene.add(new THREE.Points(wfGeo, new THREE.PointsMaterial({ color: 0xdff4ff, size: 0.14, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending })));
+const wfSheet = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 22), new THREE.MeshBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+wfSheet.position.set(wfX, -9.5, wfZ);
+scene.add(wfSheet);
+// ---------- Return portal: walk into it to go back to the containment lobby ----------
+const backPortalTex = (() => {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+  const g = c.getContext('2d');
+  const cx = 256, cy = 256;
+  for (let k = 0; k < 16; k++) {
+    g.beginPath(); g.ellipse(cx, cy, 200 - k * 4, 230 - k * 4, 0, 0, Math.PI * 2);
+    g.fillStyle = `rgba(120,245,255,${0.05 + k * 0.012})`; g.fill();
+  }
+  g.beginPath(); g.ellipse(cx, cy, 190, 220, 0, 0, Math.PI * 2);
+  g.lineWidth = 14; g.strokeStyle = '#eaffff'; g.stroke();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const backPortal = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 4.2),
+  new THREE.MeshBasicMaterial({ map: backPortalTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }));
+backPortal.position.set(0, 2.6, 5);
+scene.add(backPortal);
+const _bcp = new THREE.Vector3(), _bpp = new THREE.Vector3();
+function updateBackPortal(t) {
+  backPortal.material.opacity = 0.85 + 0.15 * Math.sin(t * 2.4);
+  (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(_bcp);
+  backPortal.getWorldPosition(_bpp);
+  if (_bcp.distanceTo(_bpp) < 1.6) window.location.href = 'index.html';
+}
+
+function updateWaterfall(dt) {
+  const p = wfGeo.attributes.position;
+  for (let i = 0; i < wfCount; i++) {
+    p.array[i * 3 + 1] -= wfSpeed[i] * dt;
+    if (p.array[i * 3 + 1] < -22) {
+      p.array[i * 3] = wfX + (Math.random() - 0.5) * 2.6;
+      p.array[i * 3 + 1] = 0.6;
+      p.array[i * 3 + 2] = wfZ + (Math.random() - 0.5) * 0.6;
+    }
+  }
+  p.needsUpdate = true;
+}
+
+
+// ---------- Light: warm sun from the horizon, pink sky light from above ----------
+const sunLight = new THREE.DirectionalLight(0xffd6a0, 2.6);
+sunLight.position.set(-40, 30, -200);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+Object.assign(sunLight.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 10, far: 420 });
+sunLight.shadow.bias = -0.0004;
+sunLight.shadow.normalBias = 0.04;
+sunLight.target.position.set(0, 0, 0);
+scene.add(sunLight, sunLight.target);
+const fillLight = new THREE.DirectionalLight(0xff9ad0, 0.5);
+fillLight.position.set(30, 20, 30);
+scene.add(fillLight);
+scene.add(new THREE.HemisphereLight(0xffc0d8, 0x402060, 0.9));
+
+// Every solid object casts and receives shadows (the sky and the glow sprites don't)
+scene.traverse(o => {
+  if (o.isMesh && o.material && o.material.isMeshStandardMaterial) { o.castShadow = true; o.receiveShadow = true; }
+});
+
+// ---------- Movement: desktop mouse and keys, VR sticks ----------
+let yaw = 0, pitch = 0, dragging = false, lastX = 0, lastY = 0;
+const keys = {};
+addEventListener('keydown', e => keys[e.code] = true);
+addEventListener('keyup', e => keys[e.code] = false);
+renderer.domElement.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+addEventListener('pointerup', () => dragging = false);
+addEventListener('pointermove', e => {
+  if (!dragging || renderer.xr.isPresenting) return;
+  yaw -= (e.clientX - lastX) * 0.004;
+  pitch = THREE.MathUtils.clamp(pitch - (e.clientY - lastY) * 0.004, -1.2, 1.2);
+  lastX = e.clientX; lastY = e.clientY;
+});
+const controllers = [0, 1].map(i => {
+  const c = renderer.xr.getController(i);
+  c.addEventListener('connected', e => c.userData.source = e.data);
+  c.addEventListener('disconnected', () => c.userData.source = null);
+  rig.add(c);
+  return c;
+});
+function keepOnIsland() {   // you can walk around the main island, not off the edge
+  const d = Math.hypot(rig.position.x, rig.position.z);
+  if (d > 12.5) { rig.position.x *= 12.5 / d; rig.position.z *= 12.5 / d; }
+}
+
+// ---------- Animate ----------
+const clock = new THREE.Clock();
+const forward = new THREE.Vector3(), right = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+
+  if (!renderer.xr.isPresenting) {
+    rig.rotation.y = yaw;
+    camera.rotation.x = pitch - 0.05;
+    camera.rotation.y = 0;
+    forward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+    right.set(Math.cos(yaw), 0, -Math.sin(yaw));
+    const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+    rig.position.addScaledVector(forward, f * 3 * dt);
+    rig.position.addScaledVector(right, s * 3 * dt);
+  } else {
+    for (const c of controllers) {
+      const src = c.userData.source;
+      if (!src || !src.gamepad) continue;
+      const ax = src.gamepad.axes[2] || 0, ay = src.gamepad.axes[3] || 0;
+      if (src.handedness === 'left' && (Math.abs(ax) > 0.15 || Math.abs(ay) > 0.15)) {
+        const camDir = new THREE.Vector3();
+        camera.getWorldDirection(camDir); camDir.y = 0; camDir.normalize();
+        const side = new THREE.Vector3(-camDir.z, 0, camDir.x);
+        rig.position.addScaledVector(camDir, -ay * 2.2 * dt);
+        rig.position.addScaledVector(side, ax * 2.2 * dt);
+      }
+      if (src.handedness === 'right' && Math.abs(ax) > 0.25) rig.rotation.y -= ax * 1.6 * dt;
+    }
+  }
+  rig.position.y = 0.7;
+  keepOnIsland();
+
+  // Living scene: a breathing sun and gently pulsing crystals
+  sunGlow.material.opacity = 0.85 + 0.15 * Math.sin(t * 0.5);
+  updateWaterfall(dt);
+  updateBackPortal(t);
+
+  renderer.render(scene, camera);
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
