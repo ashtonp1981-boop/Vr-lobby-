@@ -23,6 +23,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 // ---------- Setup ----------
@@ -750,7 +751,7 @@ const textSign = (text, color) => new THREE.MeshBasicMaterial({ toneMapped: fals
 // The sliding wall
 const gate = box(GATE_W, GATE_H, 0.2, steel, 0, GATE_H / 2, HALF + T / 2);
 box(GATE_W, 0.25, 0.03, hazard, 0, 1.15, -0.12, gate);
-const gateSign = mesh(new THREE.PlaneGeometry(1.8, 0.6), textSign('LEVEL 2', '#ffdf7a'), 0, 0.5, -0.13, gate);
+const gateSign = mesh(new THREE.PlaneGeometry(1.8, 0.6), textSign('OUT OF REALITY', '#c77dff'), 0, 0.5, -0.13, gate);
 gateSign.rotation.y = Math.PI;
 const gatePlatform = { x0: -GATE_W / 2, x1: GATE_W / 2, y0: 0, y1: GATE_H, z0: HALF - 0.05, z1: HALF + T };
 platforms.push(gatePlatform);
@@ -768,52 +769,53 @@ function openGate() {
   gateButton.material.color.set(0x35ff70);
 }
 
-// The level itself
-const END = 31, START_Z = HALF + T;
-const ice = std(0xbfe4ff, { metalness: 0.2, roughness: 0.2, emissive: 0x123a55 });
+// ---------- The walk-through room behind the level door: windows onto space, and the gateway at the far end ----------
+const START_Z = HALF + T;          // the room starts at the door
+const END = 24;                    // the far wall, where the gateway sits
+const ice = std(0xbfe4ff, { metalness: 0.2, roughness: 0.2, emissive: 0x123a55 });   // used by wall detection
 const snowMat = std(0xe8f0ff);
-for (const d of [-1, 1]) box(T, 5, END - START_Z, wallMat, d * (3 + T / 2), 2.5, (START_Z + END) / 2);
-box(6, 5, T, wallMat, 0, 2.5, END + T / 2);
-box(GATE_W, 0.2, T, snowMat, 0, -0.1, HALF + T / 2);
-box(6, 0.2, 12 - START_Z, snowMat, 0, -0.1, (START_Z + 12) / 2);
-box(6, 0.2, END - 27, snowMat, 0, -0.1, (27 + END) / 2);
-const water = mesh(new THREE.PlaneGeometry(6, 15),
-  std(0x0a3a66, { emissive: 0x0a4a80, metalness: 0.6, roughness: 0.15 }), 0, 0.005, 19.5);
-water.rotation.x = -Math.PI / 2;
-// [x, z, height]
-for (const [x, z, h] of [[0, 13.4, 0.4], [-1.1, 15.5, 0.8], [0.6, 17.5, 1.2], [1.4, 19.7, 1.2],
-                         [-0.3, 21.6, 1.6], [-1.3, 23.7, 1.2], [0.2, 25.7, 0.8]]) {
-  solidBox(x - 0.8, x + 0.8, 0, h, z - 0.65, z + 0.65, ice);
-  box(1.6, 0.05, 1.3, snowMat, x, h + 0.01, z);
-}
+const roomFloor = std(0x2a3340, { metalness: 0.5, roughness: 0.45 });
+box(6, 0.2, END - START_Z + 0.4, roomFloor, 0, -0.1, (START_Z + END) / 2);
+box(6, 0.3, END - START_Z + 0.4, wallMat, 0, 5.15, (START_Z + END) / 2);      // ceiling
+box(6, 5, T, wallMat, 0, 2.5, END + T / 2);                                    // far wall
+const roomGlass = new THREE.MeshPhysicalMaterial({ color: 0xaee4ff, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0, depthWrite: false });
+const spaceTex = (() => {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const g = c.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, 256);
+  sky.addColorStop(0, '#02030a'); sky.addColorStop(1, '#0a0f24');
+  g.fillStyle = sky; g.fillRect(0, 0, 512, 256);
+  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(255,255,255,${0.3 + Math.random() * 0.7})`; g.fillRect(Math.random() * 512, Math.random() * 256, Math.random() < 0.9 ? 1 : 2, 1); }
+  const neb = g.createRadialGradient(360, 120, 10, 360, 120, 160);
+  neb.addColorStop(0, 'rgba(120,80,255,0.35)'); neb.addColorStop(1, 'rgba(120,80,255,0)');
+  g.fillStyle = neb; g.fillRect(0, 0, 512, 256);
+  const planet = g.createRadialGradient(150, 150, 8, 150, 150, 60);
+  planet.addColorStop(0, '#5fd0ff'); planet.addColorStop(0.7, '#1a3a7a'); planet.addColorStop(1, '#02030a');
+  g.fillStyle = planet; g.beginPath(); g.arc(150, 150, 60, 0, Math.PI * 2); g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+// two windows per side, each looking out onto space
+const WIN_Z = [[START_Z + 1.5, START_Z + 6.5], [START_Z + 8.5, START_Z + 13.5]];
 for (const d of [-1, 1]) {
-  for (let z = 10; z < END; z += 0.5) bulb(d * 2.93, 2.8 - Math.sin((z % 3) / 3 * Math.PI) * 0.25, z);
+  const xw = d * (3 + T / 2);
+  let zc = START_Z;
+  for (const [z0, z1] of WIN_Z) {
+    box(T, 5, z0 - zc, wallMat, xw, 2.5, (zc + z0) / 2);                      // solid wall before the window
+    const w = z1 - z0, zm = (z0 + z1) / 2;
+    box(T, 1.0, w, wallMat, xw, 0.5, zm);                                      // sill
+    box(T, 1.4, w, wallMat, xw, 4.3, zm);                                      // lintel
+    const pane = box(T, 2.6, w, wallMat, xw, 2.3, zm);                        // solid wall, not glass
+    pane.userData.glass = true;                                                // still counts as a wall for collision
+    zc = z1;
+  }
+  box(T, 5, END + T - zc, wallMat, xw, 2.5, (zc + END + T) / 2);               // solid to the far wall
+  // (purple space view behind the windows removed)
 }
-for (const z of [14, 24]) {
-  const l = new THREE.PointLight(0x9fd4ff, 30, 14, 2);
-  l.position.set(0, 4, z);
-  scene.add(l);
+// soft cool lights in the ceiling
+for (const z of [START_Z + 4, END - 4]) {
+  mesh(new THREE.BoxGeometry(0.4, 0.05, 2.5), glow(0x9fe8ff), 0, 4.84, z);
+  const l = new THREE.PointLight(0x9fd4ff, 6, 10, 2); l.position.set(0, 4.5, z); scene.add(l);
 }
-tree(-2.1, 29.8, 0.9);
-tree(2.1, 29.8, 0.9);
-const star = mesh(new THREE.OctahedronGeometry(0.35), glow(0xffd24a), 0, 1.4, 29);
-halo(0xffc850, 2.2, 0, 1.4, 29, 0.5);
-const winSign = mesh(new THREE.PlaneGeometry(3, 1), textSign('LEVEL COMPLETE!', '#7dffa0'), 0, 3, END - 0.05);
-winSign.rotation.y = Math.PI;
-winSign.visible = false;
-
-// Falling snow
-const flakePos = new Float32Array(500 * 3);
-for (let i = 0; i < 500; i++) {
-  flakePos.set([(Math.random() - 0.5) * 6, Math.random() * 5, START_Z + Math.random() * (END - START_Z)], i * 3);
-}
-const flakeGeo = new THREE.BufferGeometry();
-flakeGeo.setAttribute('position', new THREE.BufferAttribute(flakePos, 3));
-const flakes = new THREE.Points(flakeGeo, new THREE.PointsMaterial({
-  map: haloTex, size: 0.07, transparent: true, depthWrite: false
-}));
-flakes.frustumCulled = false;
-scene.add(flakes);
 
 let jumpSpeed = 0, winTime = 0;
 function teleport(z) { // put your head over (0, z), standing on the floor
@@ -848,25 +850,6 @@ function updateLevel(dt, t) {
   }
 
   camera.getWorldPosition(head);
-  if (head.z > 12 && head.z < 27 && rig.position.y < 0.05) { sfx.splash(); teleport(10.5); } // try again
-
-  if (!winTime && head.z > 27 && Math.hypot(head.x, head.z - 29) < 1) {
-    winTime = t;
-    winSign.visible = true;
-    sfx.win();
-  }
-  if (winTime && t - winTime > 5) { // back to the lobby
-    winTime = 0;
-    winSign.visible = false;
-    teleport(6);
-  }
-  star.rotation.y = t * 1.5;
-
-  for (let i = 0; i < 500; i++) {
-    flakePos[i * 3 + 1] -= dt * (0.3 + (i % 5) * 0.08);
-    if (flakePos[i * 3 + 1] < 0) flakePos[i * 3 + 1] = 5;
-  }
-  flakeGeo.attributes.position.needsUpdate = true;
 }
 
 // ---------- Automatic glass door around the anti-gravity beam ----------
@@ -2154,6 +2137,7 @@ const JUMP = 1.15;    // extra push when you let go
 const walls = [];
 scene.updateMatrixWorld(true);
 scene.traverse(o => { if (o.isMesh && (o.material === wallMat || o.material === timber || o.material === deck || o.material === ice)) walls.push(new THREE.Box3().setFromObject(o)); });
+scene.traverse(o => { if (o.userData.glass) walls.push(new THREE.Box3().setFromObject(o)); });
 
 // Distance from a point to the nearest solid thing, and which way is out
 const near = new THREE.Vector3(), out = new THREE.Vector3(), best = new THREE.Vector3();
@@ -2248,6 +2232,123 @@ vaultSign.rotation.y = Math.PI / 2;
 
 // Opening the secret panel: it fades out, and the vault becomes walkable
 let secretState = 'closed', secretFade = 0, eWasDown = false;
+// ---------- The gateway at the far end of the room: a round, walk-in portal ----------
+const REALITY_POS = new THREE.Vector3(0, 2.3, END);   // centre of the opening, on the far wall
+const PR = 2.1;                                        // radius of the opening
+const pSteel = new THREE.MeshStandardMaterial({ color: 0x9aa4b6, metalness: 1, roughness: 0.28 });
+const pDark = new THREE.MeshStandardMaterial({ color: 0x3a4150, metalness: 0.9, roughness: 0.45 });
+const pVS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const pFS = `
+  uniform float uTime; uniform float uSpeed; uniform float uPhase; uniform float uBright; varying vec2 vUv;
+  float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  void main(){
+    vec2 p = (vUv - 0.5) * 2.0;
+    float r = length(p);
+    float ang = atan(p.y, p.x) + uTime * uSpeed * 0.35;
+    float t = uTime * uSpeed + uPhase;
+    float arms = sin(ang * 3.0 + 9.0 * r - t * 2.0) * 0.5 + 0.5;
+    float arms2 = sin(ang * 5.0 - 14.0 * r + t * 2.7) * 0.5 + 0.5;
+    float bands = pow(arms * arms2, 1.6);
+    float grain = hash(floor(vec2(ang * 10.0, r * 30.0 - t * 3.0)));
+    float streak = smoothstep(0.82, 1.0, grain) * smoothstep(1.0, 0.2, r);
+    float core = smoothstep(1.0, 0.0, r);
+    vec3 deep = vec3(0.03, 0.0, 0.10);
+    vec3 violet = vec3(0.50, 0.18, 1.0);
+    vec3 cyan = vec3(0.35, 0.85, 1.0);
+    vec3 col = mix(deep, violet, bands) + cyan * (streak * 0.9 + pow(arms2, 8.0) * 0.25);
+    col += vec3(0.8, 0.5, 1.0) * core * 0.35;
+    float edge = 1.0 - smoothstep(0.7, 1.0, r);
+    gl_FragColor = vec4(col * uBright * edge, edge);
+  }`;
+const pLayers = [];
+[[-0.16, 1.0, 0.6, 0.0, 1.0], [-0.12, 0.92, -0.9, 1.7, 0.85], [-0.08, 0.84, 1.3, 3.1, 0.75], [-0.04, 0.76, -0.5, 4.4, 0.6]]
+  .forEach(([dz, sc, speed, phase, bright]) => {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uSpeed: { value: speed }, uPhase: { value: phase }, uBright: { value: bright } },
+      vertexShader: pVS, fragmentShader: pFS,
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+    const m = mesh(new THREE.PlaneGeometry(PR * 2.1, PR * 2.1), mat, REALITY_POS.x, REALITY_POS.y, END + dz);
+    m.rotation.y = Math.PI; m.scale.set(sc, sc, 1);
+    pLayers.push(mat);
+  });
+// the dark back of the opening
+mesh(new THREE.CircleGeometry(PR + 0.1, 64), new THREE.MeshStandardMaterial({ color: 0x07060c, roughness: 1 }),
+  REALITY_POS.x, REALITY_POS.y, END - 0.01).rotation.y = Math.PI;
+// a round steel frame, extruded with bevels
+const pShape = new THREE.Shape();
+pShape.absarc(0, 0, PR + 0.3, 0, Math.PI * 2, false);
+const pHole = new THREE.Path(); pHole.absarc(0, 0, PR, 0, Math.PI * 2, true);
+pShape.holes.push(pHole);
+mesh(new THREE.ExtrudeGeometry(pShape, { depth: 0.12, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 3, curveSegments: 96 }),
+  pSteel, REALITY_POS.x, REALITY_POS.y, END - 0.3);
+// an outer ring behind it, a dark groove, a bright lip, and bolts and tabs
+const pOuter = new THREE.Shape();
+pOuter.absarc(0, 0, PR + 0.55, 0, Math.PI * 2, false);
+const pOuterHole = new THREE.Path(); pOuterHole.absarc(0, 0, PR + 0.36, 0, Math.PI * 2, true);
+pOuter.holes.push(pOuterHole);
+mesh(new THREE.ExtrudeGeometry(pOuter, { depth: 0.04, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.012, bevelSegments: 2, curveSegments: 96 }),
+  pSteel, REALITY_POS.x, REALITY_POS.y, END - 0.36);
+mesh(new THREE.TorusGeometry(PR + 0.12, 0.03, 8, 96), pDark, REALITY_POS.x, REALITY_POS.y, END - 0.3);
+mesh(new THREE.TorusGeometry(PR, 0.03, 8, 96), new THREE.MeshBasicMaterial({ color: 0x7ef0ff, toneMapped: false }), REALITY_POS.x, REALITY_POS.y, END - 0.2);
+const pBoltGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.06, 10); pBoltGeo.rotateX(Math.PI / 2);
+for (let i = 0; i < 12; i++) {
+  const a = i / 12 * Math.PI * 2;
+  mesh(pBoltGeo, pSteel, REALITY_POS.x + Math.cos(a) * (PR + 0.2), REALITY_POS.y + Math.sin(a) * (PR + 0.2), END - 0.33);
+}
+for (let i = 0; i < 16; i++) {
+  const a = i / 16 * Math.PI * 2;
+  const tab = mesh(new THREE.BoxGeometry(0.16, 0.08, 0.05), pDark,
+    REALITY_POS.x + Math.cos(a) * (PR + 0.44), REALITY_POS.y + Math.sin(a) * (PR + 0.44), END - 0.34);
+  tab.rotation.z = a + Math.PI / 2;
+}
+// hazard strip across the floor in front of the gateway
+const pHazardTex = (() => {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 32;
+  const g = c.getContext('2d');
+  g.fillStyle = '#e8b400'; g.fillRect(0, 0, 128, 32);
+  g.fillStyle = '#161616';
+  for (let x = -64; x < 192; x += 32) { g.beginPath(); g.moveTo(x, 32); g.lineTo(x + 16, 32); g.lineTo(x + 48, 0); g.lineTo(x + 32, 0); g.closePath(); g.fill(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+})();
+const pThreshold = mesh(new THREE.PlaneGeometry(PR * 2, 0.3), new THREE.MeshStandardMaterial({ map: pHazardTex, roughness: 0.6 }), 0, 0.012, END - 0.9);
+pThreshold.rotation.x = -Math.PI / 2;
+// a pool of light on the floor, and the coloured light that falls from the gateway
+const pPoolTex = (() => {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(128, 128, 10, 128, 128, 128);
+  gr.addColorStop(0, 'rgba(140,240,255,0.9)'); gr.addColorStop(0.45, 'rgba(160,90,255,0.45)'); gr.addColorStop(1, 'rgba(120,60,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const pFloorPool = mesh(new THREE.PlaneGeometry(5.6, 3.4), new THREE.MeshBasicMaterial({
+  map: pPoolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0.6 }), 0, 0.02, END - 1.8);
+pFloorPool.rotation.x = -Math.PI / 2;
+const realityLight = new THREE.PointLight(0x6ef0ff, 6, 9, 2);
+realityLight.position.set(0, 2.3, END - 1.0); scene.add(realityLight);
+const realityViolet = new THREE.PointLight(0x9a4dff, 3.5, 8, 2);
+realityViolet.position.set(0, 1.0, END - 1.5); scene.add(realityViolet);
+// the warning beside it
+mesh(new THREE.PlaneGeometry(1.6, 0.45), textSign('CHANCE OF SURVIVAL 50%', '#ff5a5a'), -2.6, 0.6, END - 0.06).rotation.y = Math.PI;
+
+let lastPortalT = null;
+const _gatePlayer = new THREE.Vector3();
+function updateRealityPortal(now) {   // now, in seconds
+  const dt = lastPortalT === null ? 0 : Math.min(now - lastPortalT, 0.05);
+  lastPortalT = now;
+  for (const mat of pLayers) mat.uniforms.uTime.value = now;
+  realityLight.intensity = 6 + Math.sin(now * 2.2) * 0.6 + (Math.sin(now * 41) > 0.995 ? 6 : 0);
+  realityViolet.intensity = 3.5 + Math.sin(now * 1.6 + 1) * 0.6;
+  pFloorPool.material.opacity = 0.5 + Math.sin(now * 1.8) * 0.12;
+  // walk into the opening to go through (the wall stops you short of it)
+  body.localToWorld(_gatePlayer.copy(camera.position));
+  if (dt >= 0 && _gatePlayer.z > END - 0.9 && Math.abs(_gatePlayer.x) < PR && Math.abs(_gatePlayer.y - REALITY_POS.y) < PR) goReality();
+}
+function goReality() {
+  if (riftTime >= 0) return;
+  travel(() => { window.location.href = 'reality.html'; });
+}
+
 function openSecret() {
   if (secretState !== 'closed') return;
   secretState = 'opening';
@@ -2258,6 +2359,7 @@ function openSecret() {
   spawnPuff(FX0 - 0.1, 1.4, (SEC_Z0 + SEC_Z1) / 2, 40, 0xb070ff, 0.12, 1.4, 1.6, false);
 }
 function updateSecret(dt) {
+  if (keys.KeyE && head.distanceTo(REALITY_POS) < 2.2) goReality();   // on a computer: press E near the button
   const eDown = !!keys.KeyE;
   if (eDown && !eWasDown && secretState === 'closed') {
     camera.getWorldPosition(head);
@@ -2461,6 +2563,7 @@ function gorilla(dt) {
     s.elbowBall.position.copy(elbow);
     if (s.hand.position.distanceTo(button.position) < 0.25) touching = true; // slap the button
     if (s.hand.position.distanceTo(RUNE_POS) < 0.3) openSecret();              // slap the secret rune
+    if (s.hand.position.distanceTo(REALITY_POS) < 0.6) goReality();           // touch the out-of-reality button
     if (s.hand.position.distanceTo(gateButton.position) < 0.3) openGate();
   });
   if (touching && !touched) startGame();
@@ -2488,6 +2591,202 @@ renderer.xr.addEventListener('sessionend', () => {
 let inSpace = false, flash = 0;
 camera.far = 300;
 camera.updateProjectionMatrix();
+
+// ---------- Facility upgrade: wall architecture, floor panels, cabling, trusses and the view through the windows ----------
+// Decoration only. Every mesh here uses its own material (never wallMat, timber, deck or ice), so nothing blocks movement.
+(() => {
+  // Static decor: meshes are collected here, then merged into one mesh per material at the end.
+  const pending = [];
+  const mesh = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); pending.push(m); return m; };
+  const bx = (w, h, d, mat, x, y, z) => mesh(new THREE.BoxGeometry(w, h, d), mat, x, y, z);
+  const W0 = HALF - 0.02;                       // just in front of the inner wall faces (at 9.0)
+  const wallPos = (side, t, y, off) => {
+    if (side === 'N') return [t, y, -W0 + off];
+    if (side === 'S') return [t, y, W0 - off];
+    if (side === 'W') return [-W0 + off, y, t];
+    return [W0 - off, y, t];                    // E
+  };
+  const faceRot = { N: 0, S: Math.PI, W: Math.PI / 2, E: -Math.PI / 2 };
+  const clear = (side, t) => {                  // keep clear of the doorways
+    if (side === 'N') return t < 3.1 || t > 5.9;
+    if (side === 'W') return t < -2.6 || t > 3.6;
+    return t < -2.6 || t > 2.6;                 // S and E
+  };
+  const decal = opts => new THREE.MeshBasicMaterial({ alphaTest: 0.5, polygonOffset: true,
+    polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...opts });
+  const wallPlane = (side, t, y, w, h, mat, off = 0.02) => {
+    const m = mesh(new THREE.PlaneGeometry(w, h), mat, ...wallPos(side, t, y, off));
+    m.rotation.y = faceRot[side];
+    return m;
+  };
+
+  // ---- Textures ----
+  const seamTex = canvasTexture(256, (g, s) => {
+    g.clearRect(0, 0, s, s);
+    g.strokeStyle = 'rgba(6,9,14,0.9)'; g.lineWidth = 7; g.strokeRect(0, 0, s, s);
+    g.strokeStyle = 'rgba(170,200,230,0.22)'; g.lineWidth = 2; g.strokeRect(9, 9, s - 18, s - 18);
+    g.fillStyle = 'rgba(8,12,18,0.75)';
+    for (const [x, y] of [[20, 20], [s - 20, 20], [20, s - 20], [s - 20, s - 20]]) {
+      g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill();
+    }
+  });
+  const grilleTex = canvasTexture(128, (g, s) => {
+    g.fillStyle = '#1b2026'; g.fillRect(0, 0, s, s);
+    g.fillStyle = '#07090c';
+    for (let y = 8; y < s; y += 14) g.fillRect(6, y, s - 12, 7);
+  });
+  const hazardStripTex = canvasTexture(128, (g, s) => {
+    g.fillStyle = '#ffb020'; g.fillRect(0, 0, s, s);
+    g.fillStyle = '#15110a';
+    for (let x = -s; x < s * 2; x += 32) {
+      g.beginPath(); g.moveTo(x, s); g.lineTo(x + 16, s); g.lineTo(x + 16 + s, 0); g.lineTo(x + s, 0);
+      g.closePath(); g.fill();
+    }
+  }, 2, 1);
+  const bandTex = canvasTexture(256, (g, s) => {
+    const cols = ['#2d4f7a', '#4a7fb0', '#22395c', '#6aa0cc', '#1c3150', '#8fbbe0'];
+    for (let y = 0, i = 0; y < s; y += 9, i++) { g.fillStyle = cols[i % cols.length]; g.fillRect(0, y, s, 9); }
+  });
+
+  // Chevron (V) inlay pattern in brushed steel, with glowing centre lines.
+  // Stacked rows of V shapes tile seamlessly: 3 repeats over 18 m = one 6 m tile.
+  const floorTex = canvasTexture(1024, (g, s) => {
+    const rows = 4, h = s / rows;
+    speckle(g, s, '#2a323c', 9000);
+    const zig = (y0, lw, col) => {                // zigzag through x = 0, s/2, s ... (one V per s)
+      g.strokeStyle = col; g.lineWidth = lw; g.lineCap = 'butt'; g.lineJoin = 'miter';
+      g.beginPath();
+      for (let k = -2; k <= 4; k++) g.lineTo(k * s / 2, Math.abs(k) % 2 ? y0 + h : y0);
+      g.stroke();
+    };
+    for (let r = 0; r < rows; r++) zig(r * h, 96, '#0b0f14');        // dark groove
+    for (let r = 0; r < rows; r++) zig(r * h, 66, '#4a5764');        // steel inlay
+    for (let r = 0; r < rows; r++) zig(r * h, 14, 'rgba(255,255,255,0.10)'); // highlight on the inlay
+  }, 3, 3);                                       // 3 repeats over 18 m = 6 m tile
+  // Illuminated centre line of every chevron (emissive, so no extra lights)
+  const floorGlowTex = canvasTexture(1024, (g, s) => {
+    const rows = 4, h = s / rows;
+    g.fillStyle = '#000'; g.fillRect(0, 0, s, s);
+    g.shadowColor = '#4fd6ff'; g.shadowBlur = 16;
+    g.strokeStyle = '#4fd6ff'; g.lineWidth = 8; g.lineJoin = 'miter';
+    for (let r = 0; r < rows; r++) {
+      const y0 = r * h;
+      g.beginPath();
+      for (let k = -2; k <= 4; k++) g.lineTo(k * s / 2, Math.abs(k) % 2 ? y0 + h : y0);
+      g.stroke();
+    }
+  }, 3, 3);
+  const floorMat = std(0xffffff, { map: floorTex, roughness: 0.42, metalness: 0.55,
+    emissive: 0xffffff, emissiveMap: floorGlowTex, emissiveIntensity: 1.1 });
+  const grilleMat = decal({ map: grilleTex });
+  const hazardMat = decal({ map: hazardStripTex });
+  const plateMat = std(0x4a5563, { metalness: 0.55, roughness: 0.42 });
+  const darkMetal = std(0x252b33, { metalness: 0.6, roughness: 0.5 });
+  const skirtMat = std(0x161c24, { metalness: 0.5, roughness: 0.6 });
+  const cableMat = std(0x0e1115, { roughness: 0.55 });
+  const trussMat = std(0x3b4450, { metalness: 0.6, roughness: 0.45 });
+  const glowCyan = glow(0x5fd8ff);
+
+  // ---- Floor: panel overlay, illuminated edge strips ----
+  // (chevron decal and edge strips removed: the default floor shows through)
+
+  // (floor rings removed)
+
+  // ---- Walls: skirting, seam panels, vents, maintenance panels, hazard bands, signs ----
+  const skirtGeo = new THREE.BoxGeometry(1, 0.24, 0.06);
+  for (const side of ['N', 'S', 'W', 'E']) {
+    for (let t = -8.5; t <= 8.5; t += 1) {
+      if (!clear(side, t)) continue;
+      const [x, y, z] = wallPos(side, t, 0.12, 0.03);
+      const m = mesh(skirtGeo, skirtMat, x, y, z);
+      m.rotation.y = side === 'N' || side === 'S' ? 0 : Math.PI / 2;
+    }
+    for (let t = -7.5; t <= 7.5; t += 2.5) {
+      if (clear(side, t)) wallPlane(side, t, 3.3, 2.2, 2.2, seamMat);
+    }
+    wallPlane(side, -8.0, 0.36, 1.6, 0.2, hazardMat, 0.015);
+  }
+  const vents = [['N', -6.5, 0.6], ['N', -1.2, 0.6], ['N', 7.0, 0.6],
+                 ['S', -6, 0.6], ['S', 5.5, 0.6], ['W', -6, 0.6], ['W', 5, 0.6], ['E', -6, 0.6], ['E', 4.5, 0.6]];
+  for (const [side, t, y] of vents) {
+    const horiz = side === 'N' || side === 'S';
+    const [x, yy, z] = wallPos(side, t, y, 0.04);
+    bx(horiz ? 0.9 : 0.06, 0.56, horiz ? 0.06 : 0.9, darkMetal, x, yy, z);
+    wallPlane(side, t, y, 0.8, 0.46, grilleMat, 0.075);
+  }
+  for (const [side, t] of [['N', -3.5], ['S', 4.0], ['W', -4.8], ['E', -4.0]]) {
+    wallPlane(side, t, 1.5, 1.0, 1.4, plateMat, 0.03);
+    const [x, y, z] = wallPos(side, t + 0.32, 1.5, 0.05);
+    const handle = mesh(new THREE.BoxGeometry(0.07, 0.28, 0.05), darkMetal, x, y, z);
+    handle.rotation.y = faceRot[side];
+  }
+  wallPlane('N', -6.2, 5.6, 1.9, 0.44, textSign('AUTHORIZED PERSONNEL ONLY', '#ffb020'));
+  wallPlane('W', -6.2, 5.6, 1.9, 0.44, textSign('SECTOR 7 - RESEARCH', '#7fe9ff'));
+  wallPlane('E', -6.2, 5.6, 1.9, 0.44, textSign('CONTAINMENT CLASS 4', '#ff5a5a'));
+  wallPlane('S', -6.2, 5.6, 1.9, 0.44, textSign('KEEP CLEAR', '#ffb020'));
+
+  // ---- Cable runs along the walls, just below the ceiling ----
+  const cable = (side, t0, t1, y) => {
+    const pts = [];
+    for (let i = 0; i <= 8; i++) {
+      const p = wallPos(side, t0 + (t1 - t0) * i / 8, y + Math.sin(i * 0.9) * 0.03, 0.09);
+      pts.push(new THREE.Vector3(p[0], p[1], p[2]));
+    }
+    mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.035, 8, false), cableMat, 0, 0, 0);
+  };
+  cable('N', -8.4, -3.2, 6.2); cable('N', 6.0, 8.4, 6.2);
+  cable('S', -8.4, -3.0, 6.2); cable('S', 3.0, 8.4, 6.2);
+  cable('W', -8.4, -3.8, 6.2); cable('W', 4.0, 8.4, 6.2);
+  cable('E', -8.4, -3.0, 6.2); cable('E', 3.0, 8.4, 6.2);
+
+  // ---- Exposed ceiling trusses (kept off the centre so the beam stays clear) ----
+  for (const z of [-7, -4.5, 4.5, 7]) bx(18, 0.3, 0.35, trussMat, 0, 6.55, z);
+
+  // ---- The view through the room windows: planets, a station, a monolith and rocks ----
+  const planetMat = std(0xffffff, { map: bandTex, roughness: 0.8, emissive: 0x0c1830, emissiveIntensity: 0.6 });
+  const ringMat = std(0xa9cdf0, { transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false, roughness: 0.6 });
+  mesh(new THREE.SphereGeometry(4, 48, 32), planetMat, -12, 5.5, 16);
+  const ring = mesh(new THREE.RingGeometry(5.6, 8.2, 96), ringMat, -12, 5.5, 16);
+  ring.rotation.set(Math.PI / 2 - 0.35, 0.2, 0);
+  mesh(new THREE.SphereGeometry(1.3, 32, 24), std(0x8a929c, { roughness: 0.9 }), 10, 3.2, 11.5);
+
+  const monolithMat = std(0x101418, { metalness: 0.8, roughness: 0.25 });
+  mesh(new THREE.BoxGeometry(1.1, 9, 0.7), monolithMat, -7.5, 3.5, 21);
+  mesh(new THREE.BoxGeometry(0.04, 8.4, 0.04), glowCyan, -6.94, 3.5, 21.37);
+
+  const stationMat = std(0x7d8794, { metalness: 0.7, roughness: 0.35 });
+  const solarMat = std(0x1d3a66, { metalness: 0.8, roughness: 0.3 });
+  const hub = mesh(new THREE.CylinderGeometry(0.9, 0.9, 3.0, 24), stationMat, 6.5, 4.6, 20);
+  hub.rotation.z = Math.PI / 2;
+  mesh(new THREE.BoxGeometry(4.6, 0.16, 0.16), stationMat, 6.5, 4.6, 20);
+  mesh(new THREE.BoxGeometry(0.16, 0.16, 4.6), stationMat, 6.5, 4.6, 20);
+  mesh(new THREE.BoxGeometry(3.6, 0.05, 1.5), solarMat, 6.5, 4.6, 17.6);
+  mesh(new THREE.BoxGeometry(3.6, 0.05, 1.5), solarMat, 6.5, 4.6, 22.4);
+
+  const rockMat = std(0x4a4f5a, { roughness: 0.95, flatShading: true });
+  for (const [x, y, z, sc] of [[-8.5, 1.5, 12, 1.1], [9.5, 2.0, 16.5, 0.8], [-6.0, 0.5, 19.0, 0.7]]) {
+    const r = mesh(new THREE.IcosahedronGeometry(sc, 1), rockMat, x, y, z);
+    r.rotation.set(x * 0.3, z * 0.1, 0.4);
+  }
+
+  for (const [x, y, z, sc, col] of [[-9, 3, 14, 7, 0x6fb8ff], [-6, 4, 23, 6, 0x6fb8ff]]) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color: col, transparent: true,
+      opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
+    sp.position.set(x, y, z);
+    sp.scale.setScalar(sc);
+    scene.add(sp);
+  }
+  // One merged mesh per material: a handful of draw calls instead of about 150.
+  const byMat = new Map();
+  for (const m of pending) {
+    m.updateMatrix();
+    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    g.applyMatrix4(m.matrix);
+    if (!byMat.has(m.material)) byMat.set(m.material, []);
+    byMat.get(m.material).push(g);
+  }
+  for (const [mat, geos] of byMat) scene.add(new THREE.Mesh(mergeGeometries(geos, false), mat));
+})();
 
 const lobbyHands = controllers.flatMap(c => [c.hand, c.arm]);
 const lobbyStuff = scene.children.filter(o => o !== rig && !lobbyHands.includes(o));
@@ -2645,11 +2944,30 @@ function islandPortalTexture() {
   c.width = W; c.height = H;
   const g = c.getContext('2d');
   const cx = W / 2, cy = H / 2, rx = W / 2 - 40, ry = H / 2 - 40;
-  // Fuzzy glowing ring outside the oval
-  for (let k = 0; k < 14; k++) {
-    g.beginPath(); g.ellipse(cx, cy, rx + 6 + k * 5, ry + 6 + k * 5, 0, 0, Math.PI * 2);
-    g.strokeStyle = `rgba(120,245,255,${0.42 - k * 0.025})`; g.lineWidth = 7; g.stroke();
+  // Swirling energy rim: many thin blue-white streaks that wrap around the oval and wobble like a vortex
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 140; i++) {
+    const a0 = Math.random() * Math.PI * 2, span = 0.5 + Math.random() * 1.1;
+    const off = 14 + Math.random() * 46;               // how far the streak sits outside the oval
+    const wob = 10 + Math.random() * 22, ph = Math.random() * 6;
+    const col = Math.random() < 0.55 ? '90,170,255' : (Math.random() < 0.5 ? '235,250,255' : '170,120,255');
+    g.beginPath();
+    for (let j = 0; j <= 40; j++) {
+      const a = a0 + span * (j / 40);
+      const r = off + wob * Math.sin(a * 3 + ph);
+      const x = cx + Math.cos(a) * (rx + r), y = cy + Math.sin(a) * (ry + r);
+      j ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.strokeStyle = `rgba(${col},${0.35 + Math.random() * 0.45})`;
+    g.lineWidth = 1 + Math.random() * 3.5;
+    g.stroke();
   }
+  // Soft bright glow hugging the rim
+  for (let k = 0; k < 8; k++) {
+    g.beginPath(); g.ellipse(cx, cy, rx + 4 + k * 4, ry + 4 + k * 4, 0, 0, Math.PI * 2);
+    g.strokeStyle = `rgba(110,190,255,${0.22 - k * 0.025})`; g.lineWidth = 6; g.stroke();
+  }
+  g.globalCompositeOperation = 'source-over';
   g.save();
   g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.clip();
   // Sky: purple at the top, warm orange at the bottom, with a sun glow
@@ -2666,28 +2984,113 @@ function islandPortalTexture() {
     cg.addColorStop(0, 'rgba(120,230,220,0.85)'); cg.addColorStop(1, 'rgba(120,230,220,0)');
     g.fillStyle = cg; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
   }
-  // Floating islands: a rock underside, a grassy top and a few trees
-  const isles = [[0.5, 0.58, 0.16, '#e2b678', true], [0.22, 0.3, 0.07, '#7fa35a'], [0.78, 0.22, 0.06, '#7fa35a'], [0.84, 0.56, 0.035, '#7fa35a']];
-  for (const [fx, fy, fr, top, main] of isles) {
-    const X = fx * W, Y = fy * H, R = fr * W, RH = R * 0.35;
-    g.fillStyle = '#6a5278';
-    g.beginPath(); g.moveTo(X - R, Y); g.quadraticCurveTo(X, Y + R * 2.2, X + R, Y); g.fill();
-    g.fillStyle = top;
-    g.beginPath(); g.ellipse(X, Y, R, RH, 0, 0, Math.PI * 2); g.fill();
-    for (const [dx, col] of [[-0.45, '#5f9a4a'], [0.1, '#c9a040'], [0.5, '#e070c0']]) {
-      g.fillStyle = col;
-      g.beginPath(); g.arc(X + dx * R, Y - RH * 1.6, RH * 1.1, 0, Math.PI * 2); g.fill();
+  // Floating islands, shaded like real rock and grass: lit from the sun on the left, with shadows and haze
+  const isles = [[0.5, 0.6, 0.17, true], [0.2, 0.3, 0.075, false], [0.8, 0.24, 0.065, false], [0.86, 0.6, 0.036, false]];
+  // distant haze first, so near islands sit in front of it
+  const haze = g.createLinearGradient(0, H * 0.25, 0, H);
+  haze.addColorStop(0, 'rgba(255,190,150,0)'); haze.addColorStop(1, 'rgba(255,200,170,0.35)');
+  g.fillStyle = haze; g.fillRect(0, 0, W, H);
+  for (const [fx, fy, fr, main] of isles) {
+    const X = fx * W, Y = fy * H, R = fr * W, RH = R * 0.36;
+    // soft shadow on the cloud below
+    const sh = g.createRadialGradient(X + R * 0.2, Y + R * 2.1, 0, X + R * 0.2, Y + R * 2.1, R * 1.1);
+    sh.addColorStop(0, 'rgba(60,20,60,0.35)'); sh.addColorStop(1, 'rgba(60,20,60,0)');
+    g.fillStyle = sh; g.fillRect(X - R * 2, Y, R * 4, R * 3);
+    // rock underside with a lit left side and darker right side
+    const rock = g.createLinearGradient(X - R, Y, X + R, Y);
+    rock.addColorStop(0, '#9c86a8'); rock.addColorStop(0.5, '#6e5a80'); rock.addColorStop(1, '#3e3050');
+    g.fillStyle = rock;
+    g.beginPath(); g.moveTo(X - R, Y); g.bezierCurveTo(X - R * 0.6, Y + R * 0.9, X - R * 0.2, Y + R * 1.9, X + R * 0.05, Y + R * 2.1);
+    g.bezierCurveTo(X + R * 0.5, Y + R * 1.2, X + R * 0.8, Y + R * 0.5, X + R, Y); g.closePath(); g.fill();
+    // rock crack lines
+    g.strokeStyle = 'rgba(30,20,40,0.35)'; g.lineWidth = 2;
+    for (let c = 0; c < 6; c++) {
+      const cx0 = X + (c / 6 - 0.4) * R * 1.4;
+      g.beginPath(); g.moveTo(cx0, Y + RH * 0.3); g.quadraticCurveTo(cx0 + R * 0.05, Y + R * 0.9, cx0 - R * 0.04, Y + R * 1.6); g.stroke();
     }
-    if (main) {   // a waterfall off the front edge of the main island
-      const wf = g.createLinearGradient(0, Y, 0, Y + R * 2);
-      wf.addColorStop(0, 'rgba(223,244,255,0.9)'); wf.addColorStop(1, 'rgba(223,244,255,0)');
-      g.fillStyle = wf; g.fillRect(X + R * 0.7, Y, R * 0.15, R * 2);
+    // grassy top with light falling from the left
+    const grass = g.createLinearGradient(X - R, Y - RH, X + R, Y + RH);
+    grass.addColorStop(0, main ? '#ffe39a' : '#9ccf6a'); grass.addColorStop(1, main ? '#c99a48' : '#4f8a46');
+    g.fillStyle = grass;
+    g.beginPath(); g.ellipse(X, Y, R, RH, 0, 0, Math.PI * 2); g.fill();
+    // grass tufts along the rim
+    g.strokeStyle = main ? 'rgba(160,110,40,0.55)' : 'rgba(40,90,50,0.55)'; g.lineWidth = 1.5;
+    for (let t = 0; t < 60; t++) {
+      const ang = Math.random() * Math.PI * 2, rr = 0.6 + Math.random() * 0.4;
+      const gx = X + Math.cos(ang) * R * rr, gy = Y + Math.sin(ang) * RH * rr;
+      g.beginPath(); g.moveTo(gx, gy); g.lineTo(gx + (Math.random() - 0.5) * 5, gy - 4 - Math.random() * 4); g.stroke();
+    }
+    // trees: dark trunk and layered canopy, shaded on the right
+    const trees = main ? [[-0.5, '#3f7a3a', '#2a5a2c'], [-0.05, '#e3a8d8', '#b87ab8'], [0.35, '#d9a13a', '#9a6a22']] : [[-0.35, '#4d8d4a', '#2f5f34'], [0.25, '#7fb35a', '#4f7f3a']];
+    for (const [dx, lit, dark] of trees) {
+      const tx = X + dx * R, ty = Y - RH * 0.6, th = RH * 2.6;
+      g.fillStyle = '#4a3020'; g.fillRect(tx - 2.5, ty - th * 0.45, 5, th * 0.45);
+      for (let L = 0; L < 3; L++) {
+        const cy2 = ty - th * (0.5 + L * 0.22), cr = RH * (1.2 - L * 0.2);
+        const cg = g.createLinearGradient(tx - cr, cy2 - cr, tx + cr, cy2 + cr);
+        cg.addColorStop(0, lit); cg.addColorStop(1, dark);
+        g.fillStyle = cg; g.beginPath(); g.arc(tx, cy2, cr, 0, Math.PI * 2); g.fill();
+      }
+    }
+    if (main) {   // waterfall off the front edge, with a soft mist at its base
+      const wf = g.createLinearGradient(0, Y, 0, Y + R * 2.2);
+      wf.addColorStop(0, 'rgba(230,248,255,0.95)'); wf.addColorStop(0.7, 'rgba(200,235,255,0.6)'); wf.addColorStop(1, 'rgba(200,235,255,0)');
+      g.fillStyle = wf; g.fillRect(X + R * 0.7, Y, R * 0.14, R * 2.2);
+      const mist = g.createRadialGradient(X + R * 0.77, Y + R * 2.2, 0, X + R * 0.77, Y + R * 2.2, R * 0.5);
+      mist.addColorStop(0, 'rgba(255,255,255,0.6)'); mist.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = mist; g.beginPath(); g.arc(X + R * 0.77, Y + R * 2.2, R * 0.5, 0, Math.PI * 2); g.fill();
     }
   }
   // A plank bridge between the main island and the one above it
   g.setLineDash([7, 5]); g.strokeStyle = '#8a5a36'; g.lineWidth = 4;
   g.beginPath(); g.moveTo(0.44 * W, 0.53 * H); g.quadraticCurveTo(0.34 * W, 0.45 * H, 0.25 * W, 0.34 * H); g.stroke();
   g.setLineDash([]);
+  // Volumetric clouds drifting between the islands, with soft layered edges
+  for (let layer = 0; layer < 3; layer++) {
+    for (let i = 0; i < 14; i++) {
+      const x = Math.random() * W, y = H * (0.35 + layer * 0.22 + Math.random() * 0.12), r = 50 + Math.random() * 90;
+      for (let q = 0; q < 5; q++) {
+        const ox = x + (Math.random() - 0.5) * r, oy = y + (Math.random() - 0.5) * r * 0.35, rr = r * (0.45 + Math.random() * 0.4);
+        const cg = g.createRadialGradient(ox, oy, 0, ox, oy, rr);
+        cg.addColorStop(0, `rgba(255,${200 + Math.floor(Math.random() * 50)},${230},${0.16 + layer * 0.04})`);
+        cg.addColorStop(1, 'rgba(255,200,230,0)');
+        g.fillStyle = cg; g.beginPath(); g.arc(ox, oy, rr, 0, Math.PI * 2); g.fill();
+      }
+    }
+  }
+  // Sun bloom with light rays fanning out from it
+  const bloom = g.createRadialGradient(W * 0.3, H * 0.4, 0, W * 0.3, H * 0.4, W * 0.45);
+  bloom.addColorStop(0, 'rgba(255,250,225,0.55)'); bloom.addColorStop(0.4, 'rgba(255,220,160,0.15)'); bloom.addColorStop(1, 'rgba(255,200,150,0)');
+  g.fillStyle = bloom; g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'lighter';
+  for (let r = 0; r < 14; r++) {
+    const ang = -0.9 + r * 0.14 + (Math.random() - 0.5) * 0.04;
+    g.beginPath(); g.moveTo(W * 0.3, H * 0.4);
+    g.lineTo(W * 0.3 + Math.cos(ang) * W, H * 0.4 + Math.sin(ang) * W);
+    g.lineTo(W * 0.3 + Math.cos(ang + 0.03) * W, H * 0.4 + Math.sin(ang + 0.03) * W); g.closePath();
+    g.fillStyle = 'rgba(255,240,200,0.035)'; g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+  // Film grain and a dark vignette, so it looks photographed rather than flat
+  const grain = g.getImageData(0, 0, W, H), gd = grain.data;
+  for (let i = 0; i < gd.length; i += 4) {
+    const n = (Math.random() - 0.5) * 22;
+    gd[i] += n; gd[i + 1] += n; gd[i + 2] += n;
+  }
+  g.putImageData(grain, 0, 0);
+  const vig = g.createRadialGradient(cx, cy, Math.min(rx, ry) * 0.5, cx, cy, Math.max(rx, ry) * 1.05);
+  vig.addColorStop(0, 'rgba(10,5,20,0)'); vig.addColorStop(1, 'rgba(10,5,20,0.55)');
+  g.fillStyle = vig; g.fillRect(0, 0, W, H);
+  // Light futuristic touch: a faint holo grid and a soft colour tint, kept subtle
+  g.strokeStyle = 'rgba(80,240,255,0.10)'; g.lineWidth = 1;
+  const hz2 = H * 0.7;
+  for (let k = 1; k <= 5; k++) {
+    const yy = hz2 + (H - hz2) * Math.pow(k / 5, 1.8);
+    g.beginPath(); g.moveTo(0, yy); g.lineTo(W, yy); g.stroke();
+  }
+  const tint2 = g.createLinearGradient(0, 0, W, H);
+  tint2.addColorStop(0, 'rgba(60,200,255,0.05)'); tint2.addColorStop(1, 'rgba(255,80,220,0.05)');
+  g.fillStyle = tint2; g.fillRect(0, 0, W, H);
   // Holographic scanlines
   for (let y = 0; y < H; y += 4) { g.fillStyle = 'rgba(120,245,255,0.12)'; g.fillRect(0, y, W, 1); }
   g.restore();
@@ -2696,11 +3099,87 @@ function islandPortalTexture() {
   return t;
 }
 const portalMat = new THREE.MeshBasicMaterial({ map: islandPortalTexture(), transparent: true, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
-const portalHalo = add(new THREE.PlaneGeometry(10.5, 7.9), new THREE.MeshBasicMaterial({ color: 0x39e6ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }), 0, 8.6, 1);
-const portal = add(new THREE.PlaneGeometry(7, 4.6), portalMat, 0, 8.5, 1);
+const portalHalo = add(new THREE.PlaneGeometry(10.5, 7.9), new THREE.MeshBasicMaterial({ color: 0x5aa8ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }), 0, 6.6, 1);
+const portal = add(new THREE.PlaneGeometry(7, 4.6), portalMat, 0, 6.5, 1);
 // Tilt them to face down, so you see them when you look up from the dock
 portal.rotation.x = Math.PI / 2 - 0.25;
 portalHalo.rotation.x = Math.PI / 2 - 0.25;
+
+// ---------- Islands portal transition: a spinning blue vortex that fills your view, then a white flash ----------
+const swirlTex = (() => {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+  const g = c.getContext('2d');
+  g.translate(256, 256);
+  for (let arm = 0; arm < 6; arm++) {
+    g.beginPath();
+    for (let i = 0; i <= 140; i++) {
+      const a = arm * (Math.PI / 3) + i * 0.09, r = 6 + i * 1.7;
+      const x = Math.cos(a) * r, y = Math.sin(a) * r;
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.strokeStyle = arm % 2 ? 'rgba(120,200,255,0.8)' : 'rgba(220,160,255,0.7)';
+    g.lineWidth = 6; g.stroke();
+  }
+  const core = g.createRadialGradient(0, 0, 0, 0, 0, 160);
+  core.addColorStop(0, 'rgba(255,255,255,1)'); core.addColorStop(0.3, 'rgba(160,230,255,0.8)'); core.addColorStop(1, 'rgba(60,120,255,0)');
+  g.fillStyle = core; g.beginPath(); g.arc(0, 0, 160, 0, Math.PI * 2); g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const warpDisc = new THREE.Mesh(new THREE.CircleGeometry(1, 96), new THREE.MeshBasicMaterial({
+  map: swirlTex, transparent: true, opacity: 0, depthTest: false, depthWrite: false,
+  blending: THREE.AdditiveBlending, toneMapped: false }));
+warpDisc.renderOrder = 999; warpDisc.visible = false; scene.add(warpDisc);
+// Soft sunset colours that wash over the view after the flash
+const sunsetTex = (() => {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(256, 200, 20, 256, 256, 340);
+  grad.addColorStop(0, '#ffe6b0'); grad.addColorStop(0.3, '#ffb27a');
+  grad.addColorStop(0.6, '#ff7aa8'); grad.addColorStop(1, '#7a4cc0');
+  g.fillStyle = grad; g.fillRect(0, 0, 512, 512);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const sunsetDisc = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+  map: sunsetTex, transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false }));
+sunsetDisc.renderOrder = 1000; sunsetDisc.visible = false; scene.add(sunsetDisc);
+let islandWarp = -1;
+const _wq = new THREE.Quaternion(), _wd = new THREE.Vector3(), _wh = new THREE.Vector3();
+function startIslandsWarp() {
+  if (islandWarp >= 0) return;
+  islandWarp = 0;
+  warpDisc.visible = true;
+  sunsetDisc.visible = true;
+  sfx.warp();
+}
+function updateIslandsWarp(dt) {
+  if (islandWarp < 0) { // not travelling: make sure the vortex and sunset overlays are hidden
+    warpDisc.visible = false; sunsetDisc.visible = false;
+    return;
+  }
+  islandWarp += dt;
+  const k = Math.min(1, islandWarp / 2.4);
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  body.localToWorld(_wh.copy(camera.position));
+  cam.getWorldDirection(_wd);
+  cam.getWorldQuaternion(_wq);
+  warpDisc.position.copy(_wh).addScaledVector(_wd, 0.45);
+  warpDisc.quaternion.copy(_wq);
+  warpDisc.rotateZ(dt * (1.2 + k * 10));          // the vortex spins faster as it opens
+  const sc = 0.2 + k * k * 4.8;                    // grows until it fills your view
+  warpDisc.scale.set(sc, sc, 1);
+  warpDisc.material.opacity = Math.min(1, k * 2.4);
+  warpDisc.material.color.setScalar(1 + Math.max(0, (k - 0.7) / 0.3) * 5);   // flash to white at the end
+  // then the view softly turns to sunset colours before the islands load
+  const sk = Math.max(0, Math.min(1, (islandWarp - 1.9) / 0.7));
+  sunsetDisc.material.opacity = sk;
+  sunsetDisc.position.copy(_wh).addScaledVector(_wd, 0.4);
+  sunsetDisc.quaternion.copy(_wq);
+  sunsetDisc.scale.set(4, 4, 1);
+  if (islandWarp > 2.6) {
+    islandWarp = -1;
+    window.location.href = 'sky-isles.html';
+  }
+}
 
 function spaceSurface(p) {
   let d = Infinity;
@@ -3111,6 +3590,7 @@ function updateWorld(dt, t) {
     if (inBeam(head) && rig.position.y > LIFT_TOP - 0.3) travel(enterSpace); // out of the top of the beam
   }
   updateRift(dt);
+  updateRealityPortal(performance.now() / 1000);   // keeps the gateway moving every frame
   flash = Math.max(0, flash - dt * 1.2);
   flashMat.opacity = flash;
   flashBall.visible = flash > 0;
@@ -3508,11 +3988,12 @@ renderer.setAnimationLoop(() => {
   const t = clock.elapsedTime;
   let over = false;
   cullLights();
+  updateIslandsWarp(dt);
   // Walk into the islands portal while in space: play the rift, then open the islands scene
   if (inSpace && riftTime < 0) {
-    (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(_cp);
+    body.localToWorld(_cp.copy(camera.position));   // same head position the rest of the game uses
     portal.getWorldPosition(_pp);
-    if (_cp.distanceTo(_pp) < 2.4) travel(() => { window.location.href = 'sky-isles.html'; });
+    if (_cp.distanceTo(_pp) < 4.2) startIslandsWarp();
   }
 
   if (renderer.xr.isPresenting) {
