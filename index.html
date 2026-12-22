@@ -370,7 +370,7 @@ function wreath(x, y, z, ry) {
   }
   for (const s of [-1, 1]) box(0.24, 0.12, 0.06, red, s * 0.13, -0.34, 0.22, g).rotation.z = s * 0.35;
 }
-for (const s of [-1, 1]) wreath(s * DOOR_X, 3.95, -HALF + 0.02, 0);
+for (const s of [-1, 1]) wreath(s * DOOR_X, 4.55, -HALF + 0.02, 0);   // raised clear of the back-wall pipe
 for (const z of [3.5, 5.5]) { wreath(-HALF + 0.02, 2.2, z, Math.PI / 2); wreath(HALF - 0.02, 2.2, z + 1.5, -Math.PI / 2); }
 
 function tree(x, z, k) {
@@ -433,7 +433,7 @@ const signTex = canvasTexture(512, g => {
   g.fillText('HAPPY HOLIDAYS', 256, 310);
 });
 box(1.7, 1.15, 0.08, dark, 0, 2.55, -HALF + 0.05);
-mesh(new THREE.PlaneGeometry(1.55, 1.05), new THREE.MeshBasicMaterial({ map: signTex }), 0, 2.55, -HALF + 0.1);
+  // (wall writing removed)
 
 // ---------- Cosy lounge (through the left doorway) ----------
 const LW = 16, LH = 3.8, LX = -HALF - T - LW / 2;
@@ -1396,7 +1396,7 @@ for (const x of [CELL_X - 1.5, CELL_X + 1.5]) cellParts.push(box(0.3, 3.9, 0.5, 
 cellParts.push(box(3.3, 0.3, 0.5, cellDark, CELL_X, 4.75, cellFz + 0.2));
 cellParts.push(box(3.3, 0.3, 0.5, cellDark, CELL_X, 0.9, cellFz + 0.2));
 cellParts.push(box(2.4, 0.22, 0.06, hazard, CELL_X, 0.55, cellFz + CELL_T + 0.04));   // hazard stripe
-cellParts.push(mesh(new THREE.PlaneGeometry(3.6, 0.8), textSign('CELL 07 - DANGER', '#ff4a3a'), CELL_X, 6.0, cellFz + CELL_T + 0.02));
+  // (wall writing removed)
 const cellGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 3.7), new THREE.MeshStandardMaterial({
   color: 0xbff4ff, transparent: true, opacity: 0.18, roughness: 0.05, depthWrite: false,
 }));
@@ -1842,7 +1842,7 @@ const blockLeaves = [-1, 1].map(side => {
 for (const side of [-1, 1]) box(0.25, BLK_H + 0.1, 0.5, blkSteel, side * (BLK_W / 2 + 0.12), (BLK_H + 0.1) / 2, backZ);
 box(BLK_W + 0.5, 0.45, 0.5, blkSteel, 0, BLK_H + 0.2, backZ);
 const blockBeacon = mesh(new THREE.SphereGeometry(0.14, 16, 12), glow(0xff3a30), 0, BLK_H + 0.75, backZ + 0.2);
-mesh(new THREE.PlaneGeometry(1.8, 0.6), textSign('BLOCK 02', '#ffd23b'), 0, BLK_H + 1.3, backZ + 0.16);
+  // (wall writing removed)
 const blockLight = new THREE.PointLight(0xffb020, 5, 6, 2);
 blockLight.position.set(0, BLK_H + 0.5, backZ + 1);
 scene.add(blockLight);
@@ -2039,8 +2039,8 @@ for (const [x, z] of [[-2.5, -6.5], [2.5, 6.5], [-6.5, 2.5]]) {
   box(0.9, 0.02, 0.9, dtlConduit, x, 0.01, z);
   for (let i = -2; i <= 2; i++) box(0.9, 0.03, 0.03, dark, x, 0.02, z + i * 0.16);
 }
-mesh(new THREE.PlaneGeometry(1.6, 0.5), textSign('ZONE A', '#ffd23b'), -HALF + 0.02, 1.9, -5.5).rotation.y = Math.PI / 2;
-mesh(new THREE.PlaneGeometry(1.6, 0.5), textSign('ZONE B', '#ffd23b'), HALF - 0.02, 1.9, 5.5).rotation.y = -Math.PI / 2;
+  // (wall writing removed)
+  // (wall writing removed)
 
 // ---------- More pipe and wall detail (lobby only) ----------
 const dt2Pipe = std(0x5a6068, { metalness: 0.7, roughness: 0.35 });
@@ -2120,8 +2120,7 @@ for (const [x, z] of [[-2.6, -5.6], [2.6, -5.6], [-2.6, 5.6], [2.6, 5.6]]) {
 // Cyan and purple accent lights, kept short-range so they don't light the horror room
 const vyCyanLight = new THREE.PointLight(vyCyan, 6, 5, 2);
 vyCyanLight.position.set(-3, 1.2, RZ + 1.5); scene.add(vyCyanLight);
-const vyPurpleLight = new THREE.PointLight(vyPurple, 6, 5, 2);
-vyPurpleLight.position.set(3, 1.2, RZ - 1.5); scene.add(vyPurpleLight);
+// (purple light by the back wall removed: it lit the panels purple)
 
 scene.traverse(o => {
   if (!o.isMesh || !o.material.isMeshStandardMaterial) return;
@@ -2701,9 +2700,7 @@ camera.updateProjectionMatrix();
       const m = mesh(skirtGeo, skirtMat, x, y, z);
       m.rotation.y = side === 'N' || side === 'S' ? 0 : Math.PI / 2;
     }
-    for (let t = -7.5; t <= 7.5; t += 2.5) {
-      if (clear(side, t)) wallPlane(side, t, 3.3, 2.2, 2.2, seamMat);
-    }
+    // (purple seam squares removed)
     wallPlane(side, -8.0, 0.36, 1.6, 0.2, hazardMat, 0.015);
   }
   const vents = [['N', -6.5, 0.6], ['N', -1.2, 0.6], ['N', 7.0, 0.6],
@@ -2720,10 +2717,10 @@ camera.updateProjectionMatrix();
     const handle = mesh(new THREE.BoxGeometry(0.07, 0.28, 0.05), darkMetal, x, y, z);
     handle.rotation.y = faceRot[side];
   }
-  wallPlane('N', -6.2, 5.6, 1.9, 0.44, textSign('AUTHORIZED PERSONNEL ONLY', '#ffb020'));
-  wallPlane('W', -6.2, 5.6, 1.9, 0.44, textSign('SECTOR 7 - RESEARCH', '#7fe9ff'));
-  wallPlane('E', -6.2, 5.6, 1.9, 0.44, textSign('CONTAINMENT CLASS 4', '#ff5a5a'));
-  wallPlane('S', -6.2, 5.6, 1.9, 0.44, textSign('KEEP CLEAR', '#ffb020'));
+  // (wall writing removed)
+  // (wall writing removed)
+  // (wall writing removed)
+  // (wall writing removed)
 
   // ---- Cable runs along the walls, just below the ceiling ----
   const cable = (side, t0, t1, y) => {
